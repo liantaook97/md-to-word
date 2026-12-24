@@ -138,6 +138,10 @@ key names are not accepted in `format.txt`, even for `zh-TW` manuscripts); synon
 else are hard errors with a line number. `format.txt` in these instructions means *the format file* —
 any filename works, `-f` takes it.
 
+For revision markup, add `Strikethrough: color#FF0000 highlight yellow` to the format file and mark
+revisions with `~~revised text~~`. The mapping replaces the default strike. `Bold`, `Italic` and
+`Underline` can also be mapped. See the manual's inline style mapping section for the full vocabulary.
+
 `bibliography:` accepts BibTeX / BibLaTeX (`.bib`) **or CSL-JSON** (Zotero, Mendeley and Crossref
 exports) — the file content decides, not the extension. Citation style comes from `csl:` with a
 bundled name (the manual lists the built-in CSL styles) or a path to the user's own CSL. Without `csl:`, the document language
@@ -220,9 +224,6 @@ skipped. Messages follow the manuscript's language.
 - **Tables & layout**: merged cells, diagonal headers, cell shading, multi-column layouts, and
   text-wrapped floating figures are not supported in Markdown; complete those in Word after export.
   (Double-sided `Mirror Margins` and `Gutter` *are* supported in `format.txt`.)
-- **Colours**: style-level text colour (`color#RRGGBB` in `format.txt`) works; **inline per-word
-  colour** (`{color=…}` inside a Markdown run) is not supported (unlike inline bold/italic/sub/sup,
-  which go directly in `.md`).
 - Only equation cross-references are supported (`{#eq-x}` + `@eq-x`); figure and table numbers are
   typed into the caption.
 - TOC page numbers are Word fields; Word updates them when the file opens, and pressing F9 once

@@ -25,6 +25,8 @@ from md_to_word.spec.constants import (
     ROW_NAME_EN,
     CURRENT_SCHEMA,
     HEADING_STYLES,
+    INLINE_HIGHLIGHT_COLORS,
+    INLINE_STYLE_NAMES,
     STYLE_MAP,
     TABLE_ALIGN_MAP,
     TABLE_STYLE_MAP,
@@ -37,6 +39,17 @@ from md_to_word.utils.section_syntax import ROLE_NAME_RE
 
 _S = "style"
 _T = "table"
+_I = "inline"
+
+_INLINE_STYLE_KEYS = {
+    name: kind for kind, names in INLINE_STYLE_NAMES.items() for name in names
+}
+_HIGHLIGHT_VALUES = {
+    name: value for value, cn in INLINE_HIGHLIGHT_COLORS.items()
+    for name in (value.lower(), cn)
+}
+_HIGHLIGHT_RE = re.compile(r"(?:高亮|highlight)(" + "|".join(_HIGHLIGHT_VALUES) + ")", re.I)
+_COLOR_RE = re.compile(r"(?:颜色|color)[#＃]?(?P<c>[0-9A-Fa-f]{6})", re.I)
 
 _INDENT_UNITS = {"字符": "chars", "chars": "chars", "英寸": "pt", "in": "pt"}
 _SZ_ALT = "|".join(sorted(SIZE_MAP, key=len, reverse=True))
@@ -53,6 +66,10 @@ def _set_once(props: dict, key: str, value: Any, what: str, desc: str) -> None:
             raise ValueError(f"{_label(what, True)} is declared twice ({desc.strip()})")
         raise ValueError(f"{_label(what, False)}写了两次/重复定义（{desc.strip()}）")
     props[key] = value
+
+
+def _set_color(props: dict, m: re.Match, desc: str) -> None:
+    _set_once(props, "color", m.group("c").upper(), "颜色/color", desc)
 
 
 def _set_indent(props: dict, m: re.Match, desc: str, kind: str) -> None:
@@ -109,12 +126,16 @@ _CLAUSE_TABLE: list[tuple[str, re.Pattern, Callable]] = [
         re.compile(r"不倾斜|not-italic", re.I),
         lambda p, m, d: _set_once(p, "italic", False, "倾斜/italic", d),
     ),
-    # ── 颜色（样式级，不是行内） ──
-    # 只收十六进制色值：颜色名在不同设备上解释不一，写 #1F4E79 才是确定的。
+    # ── 颜色与行内映射属性 ──
+    (_S, _COLOR_RE, _set_color),
+    (_I, _COLOR_RE, _set_color),
+    (_I, re.compile(r"加粗|bold", re.I), lambda p, m, d: _set_once(p, "bold", True, "加粗/bold", d)),
+    (_I, re.compile(r"倾斜|斜体|italic", re.I), lambda p, m, d: _set_once(p, "italic", True, "倾斜/italic", d)),
+    (_I, re.compile(r"下划线|underline", re.I), lambda p, m, d: _set_once(p, "underline", True, "下划线/underline", d)),
     (
-        _S,
-        re.compile(r"(?:颜色|color)[#＃]?(?P<c>[0-9A-Fa-f]{6})", re.I),
-        lambda p, m, d: _set_once(p, "color", m.group("c").upper(), "颜色/color", d),
+        _I,
+        _HIGHLIGHT_RE,
+        lambda p, m, d: _set_once(p, "highlight", _HIGHLIGHT_VALUES[m.group(1).lower()], "高亮/highlight", d),
     ),
     # ── 对齐 ──
     (
@@ -378,7 +399,7 @@ _COMPOUND_PREFIXES = {
 }
 
 
-def _normalize_tokens(raw_words: list[str]) -> list[str]:
+def _normalize_tokens(raw_words: list[str], compound_prefixes: set[str]) -> list[str]:
     """将属性词及其紧随的参数（如 ['line-spacing', '1.5']、['行距', '1.5倍']）归一化为单一 token。"""
     normalized: list[str] = []
     i = 0
@@ -386,7 +407,7 @@ def _normalize_tokens(raw_words: list[str]) -> list[str]:
     while i < n:
         w = raw_words[i]
         w_lower = w.lower()
-        if w_lower in _COMPOUND_PREFIXES and i + 1 < n:
+        if w_lower in compound_prefixes and i + 1 < n:
             next_w = raw_words[i + 1]
             if w_lower == "valign":
                 normalized.append(f"valign-{next_w}")
@@ -402,7 +423,8 @@ def _normalize_tokens(raw_words: list[str]) -> list[str]:
 
 
 def _consume(props: dict, words: list[str], mode: str, name: str, desc: str, lineno: Optional[int]) -> None:
-    tokens = _normalize_tokens(words)
+    prefixes = {"高亮", "highlight"} if mode == _I else _COMPOUND_PREFIXES
+    tokens = _normalize_tokens(words, prefixes)
     for token in tokens:
         hit = False
         for m_mode, pat, action in _CLAUSE_TABLE:
@@ -1017,19 +1039,30 @@ def _parse_format(text: str, lang: Optional[str]) -> TemplateSpec:
             )
 
         handler = _LINE_KEYS.get(key)
-        if handler is not None:
+        inline_style = _INLINE_STYLE_KEYS.get(key)
+        if handler is not None or inline_style is not None:
+            seen = f"inline:{inline_style}" if inline_style else key
             # 「分节：X」可以出现多次（每个角色一行），不算重复键
-            if key in seen_keys and key not in ("分节", "Section"):
+            if seen in seen_keys and key not in ("分节", "Section"):
                 if english:
                     raise ValueError(
                         f"Line {lineno}: `{key}` is declared twice (first at line "
-                        f"{seen_keys[key]}): {line}"
+                        f"{seen_keys[seen]}): {line}"
                     )
                 raise ValueError(
-                    f"第 {lineno} 行「{key}」重复定义（前一次在第 {seen_keys[key]} 行）：{line}"
+                    f"第 {lineno} 行「{key}」重复定义（前一次在第 {seen_keys[seen]} 行）：{line}"
                 )
-            seen_keys[key] = lineno
-            handler(spec, desc, lineno)
+            seen_keys[seen] = lineno
+            if inline_style is not None:
+                props: dict[str, str | bool] = {}
+                try:
+                    _consume(props, desc.split(), _I, key, desc, None)
+                except ValueError as exc:
+                    where = f"Line {lineno}: " if english else f"第 {lineno} 行「{key}」："
+                    raise ValueError(f"{where}{exc}") from exc
+                spec.inline_styles[inline_style] = props
+            else:
+                handler(spec, desc, lineno)
             continue
 
         role_key = _role_key(key)

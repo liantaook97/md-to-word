@@ -71,6 +71,7 @@ class TemplateSpec:
     punctuation_compression: Optional[str] = None
     header_distance: Optional[float] = None
     footer_distance: Optional[float] = None
+    inline_styles: dict[str, dict[str, str | bool]] = field(default_factory=dict)
 
     def get_style(self, style_name: str) -> Optional[dict[str, Any]]:
         """按 style_name 获取对应的样式配置字典。"""

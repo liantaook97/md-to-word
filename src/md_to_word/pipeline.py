@@ -990,6 +990,7 @@ def _run_export_pipeline(options: ExportOptions) -> ExportResult:
                 lang=res.lang,
                 doc_lang=doc_lang,
                 section_roles=spec.section_roles if spec else None,
+                inline_styles=spec.inline_styles if spec else None,
             )
         except MarkdownError as exc:
             _fail(res, "pipeline.markdown_error", t(

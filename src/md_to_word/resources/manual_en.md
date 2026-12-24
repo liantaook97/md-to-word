@@ -20,7 +20,7 @@ One export combines **three input layers** (the third is optional):
 | **2. Styles & page setup** | Format `*.txt` (without `-f`, only a `format.txt` beside the manuscript is picked up; else a built-in preset) | Page geometry (`Paper`, `Margins`, `Gutter`, `Mirror Margins`), language/punctuation (`Proofing Language`, `Punctuation Compression`), header/footer content (`{page}`, `{total-pages}`, `{style-title:Heading 1}`), and **style-level** typography (fonts, sizes, paragraph `color#RRGGBB`, spacing, indents, tables). |
 | **3. Front-matter base** *(optional)* | `--base-template base.docx` | Preserves an existing institutional/publisher `.docx` cover, logos, and declarations verbatim in leading sections (`--keep-until` / `--cover-sections`). The base supplies front sections, theme and default font; document-wide settings must match the format. |
 
-Rule of thumb: **write span-level tweaks (bolding two words, subscript) in `.md`; write paragraph/page rules (fonts, style-level colour, gutter, mirror margins, punctuation compression) in `format.txt`; preserve complex graphical covers via `--base-template`; complete only unsupported features (merged cells, inline per-word colour, multi-column, floating wrapped figures) in Word.**
+**Mark spans in Markdown. Set shared inline appearances, paragraph styles and page layout in `format.txt`. Preserve graphical covers with `--base-template`.**
 
 This manual has two layers: the **common path** is five chapters that take you to a finished
 export; the **reference** half is looked up when needed, not read through. Long-tail problems
@@ -481,6 +481,35 @@ in the Chinese manual.
 chapter title). Field values are computed by Word and updated when the document is opened or shown
 in print preview.
 
+#### Inline style mappings
+
+Add mapping lines to your existing `format.txt` to set the appearance of selected Markdown marks throughout the manuscript.
+
+```text
+Strikethrough: color#FF0000 highlight yellow
+Italic: highlight green
+```
+
+`~~revised text~~` exports as red text with yellow highlighting. `*check this*` exports with green highlighting.
+A map replaces the mark's default appearance. Marks without a map keep their default formatting.
+Font, size and other unspecified character properties follow the existing styles. Nested marks
+combine distinct properties, and the inner mark wins when both set the same property.
+
+| Markdown mark | English key | Chinese key |
+|:--|:--|:--|
+| `~~strike~~` | `Strikethrough` | `删除线` |
+| `**bold**` | `Bold` | `粗体` |
+| `*italic*` | `Italic` | `斜体` |
+| `[underline]{.underline}` | `Underline` | `下划线` |
+
+Separate properties with spaces. Supported properties are `color#RRGGBB`, `highlight yellow`,
+`bold`, `italic` and `underline`. Highlight colours are `yellow`, `green`, `cyan`, `magenta`,
+`blue`, `red`, `darkBlue`, `darkCyan`, `darkGreen`, `darkMagenta`, `darkRed`,
+`darkYellow`, `darkGray`, `lightGray`, `black` and `white`.
+
+Mappings apply in body text, headings, tables, captions, footnotes, link labels and marked citations.
+Export with `md-to-word manuscript.md -f format.txt -o manuscript.docx`.
+
 ### 3.2 A few hard rules that are easy to trip over
 
 - **Units**: a font size is written `12pt`; line spacing, space before/after, border width and rule
@@ -725,7 +754,6 @@ covers in Word.
 
 | Requirement | What happens |
 |:--|:--|
-| Inline per-word text colour (e.g. two red words inside a paragraph) | No `{color=…}` inline syntax; the text **stays verbatim** and does not change colour. Apply it in Word afterwards or use a dedicated paragraph style |
 | Merged cells, diagonal header cells, cell shading | Markdown tables are regular 2D grids; export the grid, then merge/shade in Word |
 | Multi-column layouts, floating figures with text wrapping | Single-column layout and standalone centred figures only; double-sided `Mirror Margins: on` and `Gutter` *are* supported |
 | Arbitrary tab stops | The format file recognises `dot-leader-tab` only (right-aligned with a dot leader); add other tab stops in Word |

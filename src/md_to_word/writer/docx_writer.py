@@ -32,6 +32,7 @@ import re
 import tempfile
 from pathlib import Path
 from typing import Iterable, Optional
+from xml.sax.saxutils import quoteattr
 
 from docx import Document as open_docx
 from docx.image.exceptions import (
@@ -109,7 +110,37 @@ _DECOR_CONTAINERS = {
 }
 
 
-_W_FMT = {"bold": "b", "italic": "i", "strike": "strike", "underline": "u"}
+_FORMAT_ATTR = {
+    Strong: "bold",
+    Emphasis: "italic",
+    Strikethrough: "strike",
+    Underline: "underline",
+    Superscript: "superscript",
+    Subscript: "subscript",
+}
+
+
+def _inline_properties(fmt: dict):
+    """同时供 python-docx run 与手写脚注 XML 使用，按 w:rPr 顺序产出属性。"""
+    for name, tag in (("bold", "b"), ("italic", "i"), ("strike", "strike")):
+        if fmt.get(name):
+            yield tag, None
+    for name in ("color", "highlight"):
+        if name in fmt:
+            yield name, fmt[name]
+    if fmt.get("underline"):
+        yield "u", "single"
+    if fmt.get("subscript"):
+        yield "vertAlign", "subscript"
+    elif fmt.get("superscript"):
+        yield "vertAlign", "superscript"
+
+
+def _inline_props_xml(fmt: dict) -> str:
+    return "".join(
+        f"<w:{tag} w:val={quoteattr(value)}/>" if value is not None else f"<w:{tag}/>"
+        for tag, value in _inline_properties(fmt)
+    )
 
 
 def _notes_nsdecls() -> str:
@@ -204,10 +235,12 @@ class _Writer:
         lang: Optional[str] = None,
         doc_lang: Optional[str] = None,
         section_roles=None,
+        inline_styles: Optional[dict[str, dict[str, str | bool]]] = None,
     ) -> None:
         self.model = document
         self.docx = docx
         self.citations = citations
+        self.inline_styles = inline_styles or {}
         self.equation_number_placement = equation_number_placement
         self.base_dir = Path(base_dir) if base_dir else Path.cwd()
         self._after_heading = False  # 下一段正文若是「标题后的第一段」，落 First Paragraph
@@ -1310,7 +1343,7 @@ class _Writer:
         for node in nodes:
             self.inline(paragraph, node)
 
-    def _footnote_reference(self, paragraph, label: str) -> None:
+    def _footnote_reference(self, paragraph, label: str, fmt: dict) -> None:
         """脚注引用：run 里挂 `w:footnoteReference`，正文内容稍后统一写进 footnotes.xml。"""
         fids = self._footnote_ids
         if label not in fids:
@@ -1322,6 +1355,7 @@ class _Writer:
         style = self._style_name("Footnote Reference")
         if style:
             run.style = style
+        self._apply_inline_props(run._r, fmt)
         run._r.append(parse_xml(f'<w:footnoteReference {nsdecls("w")} w:id="{fids[label]}"/>'))
 
     def _register_footnote_citations(self, label: str) -> None:
@@ -1408,27 +1442,23 @@ class _Writer:
         )
         return f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>{number}{runs}</w:p>'
 
-    def _run_xml(self, node, inherited: str = "") -> str:
-        """脚注区的一条 run。`inherited` 是外层格式（如整段加粗），只生成一个 rPr。
-
-        以前用 `inner.replace("<w:r>", ...)` 给子 run 补格式：子节点自己已有 rPr 时，
-        会在同一个 run 前面再塞一个 `<w:rPr>`，OOXML 不允许；脚注里的行内代码正好
-        同时带 rStyle 与外层加粗，实测就撞上了。
-        """
+    def _run_xml(self, node, inherited: Optional[dict] = None) -> str:
+        """递归渲染脚注。外层格式在写出叶节点时与字符样式合并为一个 rPr。"""
+        fmt = inherited or {}
         if isinstance(node, LineBreak):
             return "<w:r><w:br/></w:r>"
         if isinstance(node, Citation):
-            return self._citation_xml(node)
+            return self._citation_xml(node, fmt)
         if isinstance(node, CrossRef):
-            return self._text_run_xml(self._resolve_crossref(node.target), inherited)
+            return self._text_run_xml(self._resolve_crossref(node.target), _inline_props_xml(fmt))
         if isinstance(node, Code):   # 等宽是叶子节点，别落进下面的纯文本分支
             style = self._style_name("Verbatim Char")
             style_id = style.replace(" ", "") if style else ""
-            rpr = (f'<w:rStyle w:val="{style_id}"/>' if style_id else "") + inherited
+            rpr = (f'<w:rStyle w:val="{style_id}"/>' if style_id else "") + _inline_props_xml(fmt)
             return self._text_run_xml(node.value, rpr)
         text = getattr(node, "value", None)
         if text is not None:
-            return self._text_run_xml(text, inherited)
+            return self._text_run_xml(text, _inline_props_xml(fmt))
         children = getattr(node, "children", None)
         if children is None:
             raise UnsupportedFeature(t("writer.footnote_node", self.lang,
@@ -1437,22 +1467,11 @@ class _Writer:
             # 脚注区是手工拼的 XML，超链接要先拿到 rId——占位符在这里埋，写部件时替换
             index = len(self._footnote_links)
             self._footnote_links.append(node.url)
-            inner = "".join(self._run_xml(child, inherited) for child in node.children)
+            inner = "".join(self._run_xml(child, fmt) for child in node.children)
             return f'<w:hyperlink r:id="{{{{L{index}}}}}">{inner}</w:hyperlink>'
-        props = ""
-        if isinstance(node, Strong):
-            props = "<w:b/>"
-        elif isinstance(node, Emphasis):
-            props = "<w:i/>"
-        elif isinstance(node, Strikethrough):
-            props = "<w:strike/>"
-        elif isinstance(node, Underline):
-            props = '<w:u w:val="single"/>'
-        elif isinstance(node, Superscript):
-            props = '<w:vertAlign w:val="superscript"/>'
-        elif isinstance(node, Subscript):
-            props = '<w:vertAlign w:val="subscript"/>'
-        return "".join(self._run_xml(child, inherited + props) for child in children)
+        if type(node) in _FORMAT_ATTR:
+            fmt = self._inline_format(node, fmt)
+        return "".join(self._run_xml(child, fmt) for child in children)
 
     @staticmethod
     def _text_run_xml(text: str, rpr: str = "") -> str:
@@ -1465,15 +1484,8 @@ class _Writer:
     @staticmethod
     def _segment_run_xml(text: str, fmt: dict) -> str:
         """脚注区是手工拼 XML：把引文片段（含上标/斜体）落成 run 字符串。"""
-        props = []
-        for name, tag in (("bold", "b"), ("italic", "i"), ("strike", "strike")):
-            if fmt and fmt.get(name):
-                props.append(f"<w:{tag}/>")
-        if fmt and fmt.get("superscript"):
-            props.append('<w:vertAlign w:val="superscript"/>')
-        if fmt and fmt.get("subscript"):
-            props.append('<w:vertAlign w:val="subscript"/>')
-        rpr = f"<w:rPr>{''.join(props)}</w:rPr>" if props else ""
+        props = _inline_props_xml(fmt)
+        rpr = f"<w:rPr>{props}</w:rPr>" if props else ""
         runs = []
         for line_index, line in enumerate(text.split(LINE_BREAK)):
             if line_index:
@@ -1487,15 +1499,19 @@ class _Writer:
                     )
         return "".join(runs)
 
-    def _citation_xml(self, node: Citation) -> str:
-        """脚注里的引文：与正文用同一个 CitationEngine，编号/作者-年份保持一致。"""
+    def _citation_segments(self, node: Citation, inherited: dict):
         if self.citations is None:
             raise UnsupportedFeature(t("writer.citation_without_bibliography", self.lang))
         keys = [(item.key, item.locator, item.prefix, item.label, item.suppress_author) for item in node.items]
         segments = self.citations.cite(keys, narrative=node.narrative)
+        return keys[0][0], [(text, {**props, **inherited}) for text, props in segments]
+
+    def _citation_xml(self, node: Citation, inherited: dict) -> str:
+        """脚注里的引文：与正文用同一个 CitationEngine，编号/作者-年份保持一致。"""
+        first_key, segments = self._citation_segments(node, inherited)
         inner = "".join(self._segment_run_xml(text, fmt) for text, fmt in segments)
         if self.model.meta.link_citations:
-            anchor = _bookmark_name(keys[0][0])
+            anchor = _bookmark_name(first_key)
             return f'<w:hyperlink w:anchor="{anchor}">{inner}</w:hyperlink>'
         return inner
 
@@ -1571,23 +1587,21 @@ class _Writer:
         """
         return self._style_name(name) or name
 
-    def inline(self, paragraph, node: Inline) -> None:
+    def _inline_format(self, node: Inline, inherited: dict) -> dict:
+        kind = _FORMAT_ATTR[type(node)]
+        return {**inherited, **self.inline_styles.get(kind, {kind: True})}
+
+    def inline(self, paragraph, node: Inline, inherited: Optional[dict] = None) -> None:
+        fmt = inherited or {}
         if isinstance(node, Code):
             run = paragraph.add_run(node.value)
             if self._verbatim_style:
                 run.style = self._verbatim_style
-        elif isinstance(node, Strong):
-            self._styled(paragraph, node.children, bold=True)
-        elif isinstance(node, Emphasis):
-            self._styled(paragraph, node.children, italic=True)
-        elif isinstance(node, Strikethrough):
-            self._styled(paragraph, node.children, strike=True)
-        elif isinstance(node, Underline):
-            self._styled(paragraph, node.children, underline=True)
-        elif isinstance(node, Superscript):
-            self._styled(paragraph, node.children, superscript=True)
-        elif isinstance(node, Subscript):
-            self._styled(paragraph, node.children, subscript=True)
+            self._apply_inline_props(run._r, fmt)
+        elif type(node) in _FORMAT_ATTR:
+            child_fmt = self._inline_format(node, fmt)
+            for child in node.children:
+                self.inline(paragraph, child, child_fmt)
         elif isinstance(node, LineBreak):
             paragraph.add_run().add_break()
         elif isinstance(node, Math):
@@ -1599,23 +1613,22 @@ class _Writer:
                                            snippet=snippet, err=exc)) from exc
             paragraph._p.append(self._omath(nodes))
         elif isinstance(node, Link):
-            self._hyperlink(paragraph, node)
+            self._hyperlink(paragraph, node, fmt)
         elif isinstance(node, CrossRef):
-            paragraph.add_run(self._resolve_crossref(node.target))
+            run = paragraph.add_run(self._resolve_crossref(node.target))
+            self._apply_inline_props(run._r, fmt)
         elif isinstance(node, Citation):
-            if self.citations is None:
-                raise UnsupportedFeature(t("writer.citation_without_bibliography", self.lang))
-            keys = [(item.key, item.locator, item.prefix, item.label, item.suppress_author) for item in node.items]
-            segments = self.citations.cite(keys, narrative=node.narrative)
+            first_key, segments = self._citation_segments(node, fmt)
             if self.model.meta.link_citations:
-                self._linked_run(paragraph, segments, _bookmark_name(keys[0][0]))
+                self._linked_run(paragraph, segments, _bookmark_name(first_key))
             else:
-                for text, fmt in segments:
-                    self._run_element(paragraph._p, text, fmt)
+                for text, props in segments:
+                    paragraph._p.append(self._run_element(paragraph._p, text, props))
         elif isinstance(node, FootnoteRef):
-            self._footnote_reference(paragraph, node.label)
+            self._footnote_reference(paragraph, node.label, fmt)
         else:
-            paragraph.add_run(getattr(node, "value", str(node)))
+            run = paragraph.add_run(getattr(node, "value", str(node)))
+            self._apply_inline_props(run._r, fmt)
 
     def _linked_run(self, paragraph, segments, anchor: str) -> None:
         """引文跳到文末对应条目（Word 内链）。片段里的格式（Nature 的上标编号）要保留。"""
@@ -1624,24 +1637,11 @@ class _Writer:
             element.append(self._run_element(element, text, fmt))
         paragraph._p.append(element)
 
-    @staticmethod
-    def _run_element(parent, text: str, fmt: dict):
+    @classmethod
+    def _run_element(cls, parent, text: str, fmt: dict):
         """在给定父元素下造一个带格式的 run；hyperlink / 普通段落共用。"""
         run = parent.makeelement(qn("w:r"), {})
-        if fmt:
-            rpr = run.makeelement(qn("w:rPr"), {})
-            for name, tag in (("bold", "b"), ("italic", "i"), ("strike", "strike")):
-                if fmt.get(name):
-                    rpr.append(run.makeelement(qn(f"w:{tag}"), {}))
-            if fmt.get("superscript"):
-                el = run.makeelement(qn("w:vertAlign"), {})
-                el.set(qn("w:val"), "superscript")
-                rpr.append(el)
-            if fmt.get("subscript"):
-                el = run.makeelement(qn("w:vertAlign"), {})
-                el.set(qn("w:val"), "subscript")
-                rpr.append(el)
-            run.append(rpr)
+        cls._apply_inline_props(run, fmt)
         # 制表符在 OOXML 里是 `<w:tab/>`，写进 `<w:t>` 会被 Word 当普通空白；
         # `display="block"` 的换行同理，落成 `<w:br/>`。
         for line_index, line in enumerate(text.split(LINE_BREAK)):
@@ -1657,7 +1657,7 @@ class _Writer:
                     run.append(t)
         return run
 
-    def _hyperlink(self, paragraph, node: Link) -> None:
+    def _hyperlink(self, paragraph, node: Link, inherited: dict) -> None:
         """超链接是关系（r:id）+ `w:hyperlink`，不是普通 run。"""
         from docx.oxml.ns import nsdecls as _nsdecls
 
@@ -1666,37 +1666,23 @@ class _Writer:
             f'<w:hyperlink {_nsdecls("w", "r")} r:id="{r_id}"/>'
         )
         style = self._style_name("Hyperlink")
-        for text, fmt in self._flatten_text(node.children):
-            run = element.makeelement(qn("w:r"), {})
-            rpr = run.makeelement(qn("w:rPr"), {})
+        for text, fmt in self._flatten_text(node.children, inherited):
+            run = self._run_element(element, text, fmt)
             if style:
-                rpr.append(run.makeelement(qn("w:rStyle"), {qn("w:val"): style.replace(" ", "")}))
-            for name in ("bold", "italic", "strike", "underline"):
-                if fmt.get(name):
-                    rpr.append(run.makeelement(qn(f"w:{_W_FMT[name]}"), {}))
-            for name in ("superscript", "subscript"):
-                if fmt.get(name):
-                    el = run.makeelement(qn("w:vertAlign"), {qn("w:val"): name})
-                    rpr.append(el)
-            if len(rpr):
-                run.append(rpr)
-            t = run.makeelement(qn("w:t"), {})
-            t.text = text
-            t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-            run.append(t)
+                rpr = run.get_or_add_rPr()
+                ensure_ordered_child(rpr, "rStyle", _RPR_ORDER).set(qn("w:val"), style.replace(" ", ""))
             element.append(run)
         paragraph._p.append(element)
 
-    def _flatten_text(self, nodes, fmt=None):
+    def _flatten_text(self, nodes, fmt):
         """把带格式的行内树摊平成 (文本, 格式) 序列，供超链接这类要自己造 run 的地方用。"""
-        fmt = dict(fmt or {})
         for node in nodes:
             if isinstance(node, Code):
                 yield node.value, fmt
             elif isinstance(node, LineBreak):
                 continue  # 链接文字里的换行没有落点，跳过
-            elif type(node) in self._FORMAT_ATTR:
-                yield from self._flatten_text(node.children, {**fmt, self._FORMAT_ATTR[type(node)]: True})
+            elif type(node) in _FORMAT_ATTR:
+                yield from self._flatten_text(node.children, self._inline_format(node, fmt))
             else:
                 text = getattr(node, "value", None)
                 if text is None:
@@ -1704,43 +1690,16 @@ class _Writer:
                                                type=type(node).__name__))
                 yield text, fmt
 
-    _FORMAT_ATTR = {
-        Strong: "bold",
-        Emphasis: "italic",
-        Strikethrough: "strike",
-        Underline: "underline",
-        Superscript: "superscript",
-        Subscript: "subscript",
-    }
-
-    def _styled(self, paragraph, children, **fmt) -> None:
-        """把一层格式作用到子节点上；子节点还是容器就递归合并——`***粗斜体***` 要能落成
-        一个既粗又斜的 run，而不是报错。"""
-        for child in children:
-            if isinstance(child, Code):
-                run = paragraph.add_run(child.value)
-                if self._verbatim_style:
-                    run.style = self._verbatim_style
-                self._apply_font(run, fmt)
-            elif type(child) in self._FORMAT_ATTR:
-                self._styled(paragraph, child.children, **{**fmt, self._FORMAT_ATTR[type(child)]: True})
-            elif isinstance(child, Math):
-                paragraph._p.append(self._omath(latex_to_omml(child.latex, self.lang)))
-            elif hasattr(child, "children"):
-                raise UnsupportedFeature(t("writer.inline_format_child", self.lang,
-                                           type=type(child).__name__))
-            else:
-                text = getattr(child, "value", None)
-                if text is None:
-                    raise UnsupportedFeature(t("writer.inline_node", self.lang,
-                                               type=type(child).__name__))
-                run = paragraph.add_run(text)
-                self._apply_font(run, fmt)
-
     @staticmethod
-    def _apply_font(run, fmt: dict) -> None:
-        for key, value in fmt.items():
-            setattr(run.font, key, value)
+    def _apply_inline_props(run, fmt: dict) -> None:
+        props = list(_inline_properties(fmt))
+        if not props:
+            return
+        rpr = run.get_or_add_rPr()
+        for tag, value in props:
+            prop = ensure_ordered_child(rpr, tag, _RPR_ORDER)
+            if value is not None:
+                prop.set(qn("w:val"), value)
 
 
 def write_docx(
@@ -1760,6 +1719,7 @@ def write_docx(
     lang: Optional[str] = None,
     doc_lang: Optional[str] = None,
     section_roles=None,
+    inline_styles: Optional[dict[str, dict[str, str | bool]]] = None,
 ) -> Path:
     """把文档模型写成 .docx。模板提供 styles.xml（由格式要求文件生成）。
 
@@ -1774,6 +1734,7 @@ def write_docx(
     `/customXml/mdw_meta.xml` 读取。
     `doc_lang`：稿件语言（`zh` / `zh-tw` / `en`），决定交叉引用前缀与默认编号外观。
     不传时取 `Document.doc_lang`（读取阶段写入）；两处都没有则报错，不按正文猜。
+    `inline_styles`：格式文件解析出的行内样式映射，省略时使用 Markdown 的默认外观。
 
     手工构造模型（不经 `read_markdown`）时，写出器只认模型字段：附录一级标题要设
     `Heading.appendix_label`；文献插点认的是正文里的 `%% 参考文献标题` 行。
@@ -1799,6 +1760,7 @@ def write_docx(
         lang=lang,
         doc_lang=doc_lang,
         section_roles=section_roles,
+        inline_styles=inline_styles,
     )
     writer.write()
     # 这是成品写出口，不是模板生成器：无论调用方是否显式传 `header_styles`，产物都得

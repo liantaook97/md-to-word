@@ -15,6 +15,7 @@ from docx.shared import Pt
 
 from md_to_word.spec.constants import (
     ALIGN_ENUM_CN, BORDER_TEXT, DECOR_CONTENT_KEYS, PAGE_NUMBER_FMT, PUNCT_COMPRESSION_CN,
+    INLINE_HIGHLIGHT_COLORS, INLINE_STYLE_NAMES,
     STYLE_CN, TABLE_ALIGN_MAP, TABLE_STYLE_MAP, TABLE_VALIGN_MAP, TABLE_WIDTH_KEYS,
 )
 from md_to_word.spec.models import MinLineSpacing, TemplateSpec
@@ -213,6 +214,17 @@ def serialize_format(spec: TemplateSpec) -> str:
         lines.append(f"公式编号格式：{spec.equation_number_format}")
     if spec.appendix_equation_number_format:
         lines.append(f"附录公式编号格式：{spec.appendix_equation_number_format}")
+
+    for kind, props in spec.inline_styles.items():
+        parts = []
+        if "color" in props:
+            parts.append(f"颜色#{props['color']}")
+        if "highlight" in props:
+            parts.append(f"高亮{INLINE_HIGHLIGHT_COLORS[props['highlight']]}")
+        for prop, name in (("bold", "加粗"), ("italic", "倾斜"), ("underline", "下划线")):
+            if props.get(prop):
+                parts.append(name)
+        lines.append(f"{INLINE_STYLE_NAMES[kind][0]}：{' '.join(parts)}")
 
     for style in spec.styles:
         lines.append(_style_line(style))
