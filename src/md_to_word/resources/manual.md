@@ -634,7 +634,7 @@ zlib 与 Windows 上 CPython 自带那份打出来内容一致、字节不同。
 
 ## 7. 内置 CSL
 
-包内 `resources/csl/` 有 29 份样式，`<bibliography>` 均已规范化（去掉 direct formatting 属性，
+包内 `resources/csl/` 有 30 份样式，`<bibliography>` 均已规范化（去掉 direct formatting 属性，
 段落格式统一由模板的 `参考文献` 样式控制）。清单：
 
 | 组 | 文件名（`csl:` 直接写这个） |
@@ -643,7 +643,16 @@ zlib 与 Windows 上 CPython 自带那份打出来内容一致、字节不同。
 | 医学与生命科学 | `american-medical-association.csl`、`bmj.csl`、`the-lancet.csl`、`elsevier-vancouver.csl`、`sage-vancouver.csl`、`springer-vancouver.csl`、`american-chemical-society.csl` |
 | 出版商通用 | `elsevier-with-titles.csl`、`elsevier-harvard.csl`、`emerald-harvard.csl`、`springer-basic-author-date.csl`、`springer-mathphys-brackets.csl`、`springer-lecture-notes-in-computer-science.csl`、`multidisciplinary-digital-publishing-institute.csl`、`frontiers.csl` |
 | 中文国标 | `chinese-gb7714-2015-numeric.csl`（简体中文稿默认）、`chinese-gb7714-2015-author-date.csl`、`china-national-standard-gb-t-7714-2025-numeric.csl` |
+| 中文期刊 | `shxyj.csl`（《社会学研究》） |
 | 其他 | `iso690-author-date-en.csl`、`iso690-numeric-en.csl` |
+
+在 Markdown 的 YAML 中设置 `csl: shxyj.csl` 即可使用《社会学研究》的作者—年份引文格式。
+参考文献先排中文，再排外文。中文作者按无声调拼音比较姓、名，再依次比较后续作者。
+需要区分文献语言时，在文献库里设置 `language`。拼音仅用于比较，Word 保留原署名。
+常见多音姓自动采用姓氏读音。只凭汉字无法区分同一个姓的不同读法时，使用默认读音。
+
+自定义 CSL 可在 `<style>` 上声明 `default-locale-sort="zh-CN"` 启用中文拼音排序。
+这项 CSL-M 扩展适用于样式声明的排序键。文种分组由样式的排序键决定。
 
 清单里没有的期刊：从 <https://www.zotero.org/styles> 下载 CSL，`csl:` 指向它即可，导出时会自动规范化。
 

@@ -71,6 +71,39 @@ A footnote carries another citation.[^note]
 """
 
 
+def test_shxyj_exports_the_named_style_with_mixed_language_bibliography(tmp_path: Path) -> None:
+    (tmp_path / "refs.bib").write_text(
+        """
+@book{zhang, author={张三}, title={第三本书}, year={2024}, publisher={甲出版社}}
+@book{shan, author={单伟}, title={第二本书}, year={2022}, publisher={乙出版社}}
+@book{fei, author={费孝通}, title={第一本书}, year={1998}, publisher={丙出版社}}
+@book{weber, author={{马克斯·韦伯}}, title={译作}, language={zh}, year={2023}}
+@book{zulu, author={Zulu, Jane}, title={Last Book}, year={2011}}
+@book{adams, author={Adams, John}, title={First Book}, year={2020}}
+""",
+        encoding="utf-8",
+    )
+    md = tmp_path / "paper.md"
+    md.write_text(
+        "---\nbibliography: refs.bib\ncsl: shxyj.csl\n---\n\n"
+        "正文 [@shan, p. 12]。另引 [@zulu; @zhang; @weber; @adams; @fei]。\n\n"
+        "%% 参考文献标题 参考文献\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "paper.docx"
+    result = run_export_pipeline(ExportOptions(input_path=md, output_path=out, format_path=PRESET))
+    assert result.returncode == 0, result.errors
+    paragraphs = Document(out).paragraphs
+    assert any("（单伟，2022：12）" in p.text for p in paragraphs)
+    bibliography = [p for p in paragraphs if p.style.name == "Bibliography"]
+    assert len(bibliography) == 6
+    assert all(title in p.text for p, title in zip(bibliography, [
+        "《第一本书》", "《译作》", "《第二本书》", "《第三本书》", "First Book", "Last Book",
+    ]))
+    assert bibliography[1].text.startswith("马克斯·韦伯")
+    assert any(run.italic and "First Book" in run.text for run in bibliography[4].runs)
+
+
 @pytest.mark.parametrize("style", STYLES)
 def test_every_csl_survives_all_citation_contexts(style: str, tmp_path: Path) -> None:
     (tmp_path / "refs.bib").write_text(BIB, encoding="utf-8")

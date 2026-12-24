@@ -69,10 +69,11 @@ CI 的 `compat` job 会安装 Python 测试依赖、执行 `npm ci`，再运行 
 
 ## 覆盖范围
 
-`cases/all-styles.json` 用同一组英文条目覆盖全部 29 个内置 in-text 样式（引用簇 +
+`cases/all-styles.json` 用同一组英文条目覆盖上游的 29 个内置 in-text 样式（引用簇 +
 文献表）。逐条目语言（中文条目的 `等` / 英文条目的 `et al.`）和 CJK 排版是有意的
 第一方行为，放在 `apa-chinese-et-al`、`gbt-author-date`、
 `springer-chinese-et-al` 里单独比较，不混进样式基线。
+《社会学研究》的 CSL-M 拼音排序由 Python 引擎测试和 Word 导出测试覆盖。
 
 `cases/edge-cases.json` 覆盖无作者、只有编者、同作者反序、定位符等于年份、
 `suppress-author` 和中文条目，跑 APA / Chicago / Harvard / ISO 690 / MLA / Emerald /

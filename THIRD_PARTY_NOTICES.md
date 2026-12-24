@@ -42,3 +42,6 @@ vendored; each keeps its own license.
   enable the upstream commented-out `locale="en"` layouts so Chinese and
   English entries can share one bibliography. These changes are indicated here
   as required by CC BY-SA 3.0.
+- `shxyj.csl`: 《社会学研究》, credited to Zeping Lee in the supplied style
+  and licensed under CC BY-SA 3.0. The bundled copy removes an inactive
+  bibliography-formatting comment and clarifies the language-sort comment.

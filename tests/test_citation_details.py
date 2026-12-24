@@ -487,6 +487,53 @@ def test_sort_keys_named_by_a_macro_are_evaluated() -> None:
     assert [key for key, _ in engine.bibliography_segments()] == ["doe", "smith"]
 
 
+def test_pinyin_collation_is_opt_in_and_works_for_variable_and_macro_keys(tmp_path: Path) -> None:
+    bib = """
+@book{zhangwei, author={张, 伟}, title={甲}, year={1999}}
+@book{zhanganran, author={张, 安然}, title={甲二}, year={1999}}
+@book{recent, author={张, 安}, title={乙}, year={2022}}
+@book{withzhao, author={张安 and 赵, 甲}, title={丙}, year={1998}}
+@book{withwang, author={张, 安 and 王, 甲}, title={丁}, year={2024}}
+@book{early, author={张安}, title={戊}, year={2001}}
+@book{xie, author={解晓}, title={己}, year={2010}}
+@book{shan, author={單, 偉}, title={庚}, year={2010}}
+@book{moqi, author={万俟文}, title={辛}, year={2010}}
+@book{ouyang, author={欧阳明}, title={壬}, year={2010}}
+@book{corporate, author={{北京社会科学院}}, title={癸}, year={2010}}
+@book{fei, author={费孝通}, title={子}, year={2010}}
+@book{zulu, author={Zulu, Zoë}, title={One}, year={1999}}
+@book{adams, author={Adams, Ada}, title={Two}, year={2022}}
+"""
+    expected = [
+        "adams", "corporate", "fei", "moqi", "ouyang", "shan", "xie",
+        "early", "recent", "withwang", "withzhao", "zhanganran", "zhangwei", "zulu",
+    ]
+    for locale in ('', ' default-locale-sort="zh-CN"'):
+        for key_attribute in ('variable="author"', 'macro="outer"'):
+            style = tmp_path / "collation.csl"
+            style.write_text(
+                f'<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" '
+                f'class="in-text" default-locale="zh-CN"{locale}>'
+                '<info><title>Collation</title><id>urn:test:sort</id>'
+                '<updated>2024-01-01T00:00:00Z</updated></info>'
+                '<macro name="outer"><text macro="inner"/></macro>'
+                '<macro name="inner"><names variable="author"><name/></names></macro>'
+                '<citation><layout><text variable="title"/></layout></citation>'
+                f'<bibliography><sort><key {key_attribute}/><key variable="issued"/></sort>'
+                '<layout><text variable="title"/></layout></bibliography></style>',
+                encoding="utf-8",
+            )
+            engine = CitationEngine(bib, style)
+            for key in reversed(expected):
+                engine.cite([(key, "")])
+            order = [key for key, _ in engine.bibliography_segments()]
+            if locale:
+                assert order == expected
+            else:
+                assert order != expected
+                assert [key for key in order if key in {"adams", "zulu"}] == ["adams", "zulu"]
+
+
 def test_a_title_sort_key_ignores_its_leading_quote() -> None:
     """无作者条目按标题排序；标题宏加的 `“` 不能把它推到所有字母后面。"""
     items = [

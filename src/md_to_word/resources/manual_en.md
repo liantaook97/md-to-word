@@ -786,7 +786,7 @@ different bytes. Compare unpacked content when checking across machines.
 
 ## 7. Built-in CSL
 
-`resources/csl/` inside the package holds 29 styles; every `<bibliography>` has been normalised
+`resources/csl/` inside the package holds 30 styles. Every `<bibliography>` has been normalised
 (direct-formatting attributes removed, paragraph formatting controlled by the template's
 `Bibliography` style). The inventory:
 
@@ -796,7 +796,19 @@ different bytes. Compare unpacked content when checking across machines.
 | Medicine and life sciences | `american-medical-association.csl`, `bmj.csl`, `the-lancet.csl`, `elsevier-vancouver.csl`, `sage-vancouver.csl`, `springer-vancouver.csl`, `american-chemical-society.csl` |
 | Publisher-generic | `elsevier-with-titles.csl`, `elsevier-harvard.csl`, `emerald-harvard.csl`, `springer-basic-author-date.csl`, `springer-mathphys-brackets.csl`, `springer-lecture-notes-in-computer-science.csl`, `multidisciplinary-digital-publishing-institute.csl`, `frontiers.csl` |
 | Chinese national standard | `chinese-gb7714-2015-numeric.csl` (default for Simplified Chinese manuscripts), `chinese-gb7714-2015-author-date.csl`, `china-national-standard-gb-t-7714-2025-numeric.csl` |
+| Chinese journal | `shxyj.csl` (《社会学研究》) |
 | Other | `iso690-author-date-en.csl`, `iso690-numeric-en.csl` |
+
+Set `csl: shxyj.csl` in Markdown YAML to use the journal's author–date style.
+Chinese-language references precede other references. Chinese authors are compared by
+toneless Pinyin, first by family name, then by given name, then by subsequent authors.
+Set `language` in the reference data if the language needs to be specified. Word displays
+the original names. Common surnames use their surname pronunciations. Where a surname has
+multiple pronunciations and the characters alone cannot distinguish them, the default is used.
+
+Custom styles can set `default-locale-sort="zh-CN"` on `<style>` to enable Pinyin
+collation for Chinese sort keys. This is a CSL-M extension. The style's sort keys
+govern any grouping by language.
 
 If a journal is missing from the list, download its CSL from <https://www.zotero.org/styles> and
 point `csl:` at it; it is normalised automatically on export. Every bundled style is rendered by a
