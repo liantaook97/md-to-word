@@ -101,10 +101,12 @@ class _Writer(
         lang: Optional[str] = None,
         doc_lang: Optional[str] = None,
         section_roles=None,
+        inline_styles: Optional[dict[str, dict[str, str | bool]]] = None,
     ) -> None:
         self.model = document
         self.docx = docx
         self.citations = citations
+        self.inline_styles = inline_styles or {}
         self.equation_number_placement = equation_number_placement
         self.base_dir = Path(base_dir) if base_dir else Path.cwd()
         self._after_heading = False  # 下一段正文若是「标题后的第一段」，落 First Paragraph
@@ -221,6 +223,7 @@ def write_docx(
     lang: Optional[str] = None,
     doc_lang: Optional[str] = None,
     section_roles=None,
+    inline_styles: Optional[dict[str, dict[str, str | bool]]] = None,
 ) -> Path:
     """把文档模型写成 .docx。模板提供 styles.xml（由格式要求文件生成）。
 
@@ -235,6 +238,8 @@ def write_docx(
     `/customXml/mdw_meta.xml` 读取。
     `doc_lang`：稿件语言（`zh` / `zh-tw` / `en`），决定交叉引用前缀与默认编号外观。
     不传时取 `Document.doc_lang`（读取阶段写入）；两处都没有则报错，不按正文猜。
+
+    `inline_styles`：格式文件解析出的行内样式映射，省略时使用 Markdown 的默认外观。
 
     手工构造模型（不经 `read_markdown`）时，写出器只认模型字段：附录一级标题要设
     `Heading.appendix_label`；文献插点认的是正文里的 `%% 参考文献标题` 行。
@@ -260,6 +265,7 @@ def write_docx(
         lang=lang,
         doc_lang=doc_lang,
         section_roles=section_roles,
+        inline_styles=inline_styles,
     )
     writer.write()
     # 这是成品写出口，不是模板生成器：无论调用方是否显式传 `header_styles`，产物都得

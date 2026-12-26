@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import re
+from xml.sax.saxutils import quoteattr
 
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import nsmap
 
-from md_to_word.model.document import Block, Paragraph
+from md_to_word.model.document import (
+    Block, Emphasis, Paragraph, Strikethrough, Strong, Subscript, Superscript, Underline,
+)
 
 
 # 列表缩进（twips，1 英寸 = 1440）：每层左缩进 0.5 英寸，编号悬挂 0.25 英寸。
@@ -33,6 +36,39 @@ _DECOR_CONTAINERS = {
 }
 
 _W_FMT = {"bold": "b", "italic": "i", "strike": "strike", "underline": "u"}
+
+
+_FORMAT_ATTR = {
+    Strong: "bold",
+    Emphasis: "italic",
+    Strikethrough: "strike",
+    Underline: "underline",
+    Superscript: "superscript",
+    Subscript: "subscript",
+}
+
+
+def _inline_properties(fmt: dict):
+    """同时供 python-docx run 与手写脚注 XML 使用，按 w:rPr 顺序产出属性。"""
+    for name, tag in (("bold", "b"), ("italic", "i"), ("strike", "strike")):
+        if fmt.get(name):
+            yield tag, None
+    for name in ("color", "highlight"):
+        if name in fmt:
+            yield name, fmt[name]
+    if fmt.get("underline"):
+        yield "u", "single"
+    if fmt.get("subscript"):
+        yield "vertAlign", "subscript"
+    elif fmt.get("superscript"):
+        yield "vertAlign", "superscript"
+
+
+def _inline_props_xml(fmt: dict) -> str:
+    return "".join(
+        f"<w:{tag} w:val={quoteattr(value)}/>" if value is not None else f"<w:{tag}/>"
+        for tag, value in _inline_properties(fmt)
+    )
 
 
 class UnsupportedFeature(NotImplementedError):

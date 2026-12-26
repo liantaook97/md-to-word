@@ -16,7 +16,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "md_to_word"
 # 不能把整个 template/ 扫进来——反推器与底模注入不该替写出环节作证。
 WRITERS = {
     "模板生成": [SRC / "template" / n for n in ("core.py", "decor.py", "tables.py", "footnotes.py")],
-    "文档写出": [SRC / "writer" / "docx_writer.py"],
+    "文档写出": sorted((SRC / "writer").glob("*.py")),
 }
 AUDIT = SRC / "audit" / "inspector.py"
 
@@ -27,10 +27,12 @@ ELSEWHERE = {
 }
 
 
-def _keywords() -> dict[str, str]:
+def _keywords(*, inline: bool = False) -> dict[str, str]:
     """从 _CLAUSE_TABLE 的动作里取属性键——lambda 的字符串常量就是它写进 spec 的那个键。"""
     found: dict[str, str] = {}
-    for _mode, pattern, action in parser._CLAUSE_TABLE:
+    for mode, pattern, action in parser._CLAUSE_TABLE:
+        if (mode == parser._I) != inline:
+            continue
         code = getattr(action, "__code__", None)
         if code is None:
             continue
@@ -62,3 +64,12 @@ def test_every_keyword_reaches_the_output_and_the_audit() -> None:
             missing.append(f"{key}（{pattern}）：{'没写出' if not written else ''}"
                            f"{'没对账' if not audited else ''}")
     assert not missing, "这些关键字缺落点：\n  " + "\n  ".join(missing)
+
+
+def test_inline_keywords_reach_the_document_writer() -> None:
+    # 模板对账读取段落样式，行内映射按稿件标记写入各个 run。
+    # tests/test_inline_styles.py 通过完整导出核对正文和脚注的实际属性。
+    keys = _keywords(inline=True)
+    assert keys.keys() == {"color", "highlight", "bold", "italic", "underline"}
+    writer = "\n".join(path.read_text(encoding="utf-8") for path in WRITERS["文档写出"])
+    assert all(re.search(rf"\b{key}\b", writer) for key in keys)

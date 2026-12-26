@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from typing import Optional
 
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.opc.packuri import PackURI
@@ -16,18 +17,14 @@ from md_to_word.model.document import (
     Citation,
     Code,
     CrossRef,
-    Emphasis,
     LineBreak,
     Link,
     Paragraph,
-    Strikethrough,
-    Strong,
-    Subscript,
-    Superscript,
-    Underline,
 )
 from md_to_word.writer._common import (
     UnsupportedFeature,
+    _FORMAT_ATTR,
+    _inline_props_xml,
     _bookmark_name,
     _escape,
     _notes_nsdecls,
@@ -37,7 +34,7 @@ from md_to_word.writer._common import (
 class FootnoteMixin:
     """脚注编号、引文登记、部件关系和脚注区 run 序列化。"""
 
-    def _footnote_reference(self, paragraph, label: str) -> None:
+    def _footnote_reference(self, paragraph, label: str, fmt: dict) -> None:
         """脚注引用：run 里挂 `w:footnoteReference`，正文内容稍后统一写进 footnotes.xml。"""
         fids = self._footnote_ids
         if label not in fids:
@@ -49,6 +46,7 @@ class FootnoteMixin:
         style = self._style_name("Footnote Reference")
         if style:
             run.style = style
+        self._apply_inline_props(run._r, fmt)
         run._r.append(parse_xml(f'<w:footnoteReference {nsdecls("w")} w:id="{fids[label]}"/>'))
 
     def _register_footnote_citations(self, label: str) -> None:
@@ -135,27 +133,23 @@ class FootnoteMixin:
         )
         return f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>{number}{runs}</w:p>'
 
-    def _run_xml(self, node, inherited: str = "") -> str:
-        """脚注区的一条 run。`inherited` 是外层格式（如整段加粗），只生成一个 rPr。
-
-        以前用 `inner.replace("<w:r>", ...)` 给子 run 补格式：子节点自己已有 rPr 时，
-        会在同一个 run 前面再塞一个 `<w:rPr>`，OOXML 不允许；脚注里的行内代码正好
-        同时带 rStyle 与外层加粗，实测就撞上了。
-        """
+    def _run_xml(self, node, inherited: Optional[dict] = None) -> str:
+        """递归渲染脚注。外层格式在写出叶节点时与字符样式合并为一个 rPr。"""
+        fmt = inherited or {}
         if isinstance(node, LineBreak):
             return "<w:r><w:br/></w:r>"
         if isinstance(node, Citation):
-            return self._citation_xml(node)
+            return self._citation_xml(node, fmt)
         if isinstance(node, CrossRef):
-            return self._text_run_xml(self._resolve_crossref(node.target), inherited)
+            return self._text_run_xml(self._resolve_crossref(node.target), _inline_props_xml(fmt))
         if isinstance(node, Code):   # 等宽是叶子节点，别落进下面的纯文本分支
             style = self._style_name("Verbatim Char")
             style_id = style.replace(" ", "") if style else ""
-            rpr = (f'<w:rStyle w:val="{style_id}"/>' if style_id else "") + inherited
+            rpr = (f'<w:rStyle w:val="{style_id}"/>' if style_id else "") + _inline_props_xml(fmt)
             return self._text_run_xml(node.value, rpr)
         text = getattr(node, "value", None)
         if text is not None:
-            return self._text_run_xml(text, inherited)
+            return self._text_run_xml(text, _inline_props_xml(fmt))
         children = getattr(node, "children", None)
         if children is None:
             raise UnsupportedFeature(t("writer.footnote_node", self.lang,
@@ -164,22 +158,11 @@ class FootnoteMixin:
             # 脚注区是手工拼的 XML，超链接要先拿到 rId——占位符在这里埋，写部件时替换
             index = len(self._footnote_links)
             self._footnote_links.append(node.url)
-            inner = "".join(self._run_xml(child, inherited) for child in node.children)
+            inner = "".join(self._run_xml(child, fmt) for child in node.children)
             return f'<w:hyperlink r:id="{{{{L{index}}}}}">{inner}</w:hyperlink>'
-        props = ""
-        if isinstance(node, Strong):
-            props = "<w:b/>"
-        elif isinstance(node, Emphasis):
-            props = "<w:i/>"
-        elif isinstance(node, Strikethrough):
-            props = "<w:strike/>"
-        elif isinstance(node, Underline):
-            props = '<w:u w:val="single"/>'
-        elif isinstance(node, Superscript):
-            props = '<w:vertAlign w:val="superscript"/>'
-        elif isinstance(node, Subscript):
-            props = '<w:vertAlign w:val="subscript"/>'
-        return "".join(self._run_xml(child, inherited + props) for child in children)
+        if type(node) in _FORMAT_ATTR:
+            fmt = self._inline_format(node, fmt)
+        return "".join(self._run_xml(child, fmt) for child in children)
 
     @staticmethod
     def _text_run_xml(text: str, rpr: str = "") -> str:
@@ -192,15 +175,8 @@ class FootnoteMixin:
     @staticmethod
     def _segment_run_xml(text: str, fmt: dict) -> str:
         """脚注区是手工拼 XML：把引文片段（含上标/斜体）落成 run 字符串。"""
-        props = []
-        for name, tag in (("bold", "b"), ("italic", "i"), ("strike", "strike")):
-            if fmt and fmt.get(name):
-                props.append(f"<w:{tag}/>")
-        if fmt and fmt.get("superscript"):
-            props.append('<w:vertAlign w:val="superscript"/>')
-        if fmt and fmt.get("subscript"):
-            props.append('<w:vertAlign w:val="subscript"/>')
-        rpr = f"<w:rPr>{''.join(props)}</w:rPr>" if props else ""
+        props = _inline_props_xml(fmt)
+        rpr = f"<w:rPr>{props}</w:rPr>" if props else ""
         runs = []
         for line_index, line in enumerate(text.split(LINE_BREAK)):
             if line_index:
@@ -214,14 +190,11 @@ class FootnoteMixin:
                     )
         return "".join(runs)
 
-    def _citation_xml(self, node: Citation) -> str:
+    def _citation_xml(self, node: Citation, inherited: dict) -> str:
         """脚注里的引文：与正文用同一个 CitationEngine，编号/作者-年份保持一致。"""
-        if self.citations is None:
-            raise UnsupportedFeature(t("writer.citation_without_bibliography", self.lang))
-        keys = [(item.key, item.locator, item.prefix, item.label, item.suppress_author) for item in node.items]
-        segments = self.citations.cite(keys, narrative=node.narrative)
+        first_key, segments = self._citation_segments(node, inherited)
         inner = "".join(self._segment_run_xml(text, fmt) for text, fmt in segments)
         if self.model.meta.link_citations:
-            anchor = _bookmark_name(keys[0][0])
+            anchor = _bookmark_name(first_key)
             return f'<w:hyperlink w:anchor="{anchor}">{inner}</w:hyperlink>'
         return inner

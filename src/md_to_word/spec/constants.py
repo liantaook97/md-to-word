@@ -54,6 +54,33 @@ SIZE_MAP: dict[str, Pt] = {
 # ── YAML 键（与位置无关的配置；标题、作者、摘要写在正文样式行里）──
 YAML_KEYS = ("bibliography", "csl", "crossref", "link-citations")
 
+INLINE_STYLE_NAMES = {
+    "strike": ("删除线", "Strikethrough"),
+    "bold": ("粗体", "Bold"),
+    "italic": ("斜体", "Italic"),
+    "underline": ("下划线", "Underline"),
+}
+
+# Word 的 w:highlight 枚举值 → 中文配置词。
+INLINE_HIGHLIGHT_COLORS = {
+    "yellow": "黄色",
+    "green": "绿色",
+    "cyan": "青色",
+    "magenta": "品红色",
+    "blue": "蓝色",
+    "red": "红色",
+    "darkBlue": "深蓝色",
+    "darkCyan": "深青色",
+    "darkGreen": "深绿色",
+    "darkMagenta": "深品红色",
+    "darkRed": "深红色",
+    "darkYellow": "深黄色",
+    "darkGray": "深灰色",
+    "lightGray": "浅灰色",
+    "black": "黑色",
+    "white": "白色",
+}
+
 # ── 样式正典表（Word 内部样式名 → 中文正典名、英文正典名）──
 # 每个 Word 样式只有两个可写名字：一个中文、一个英文。不接受同语言别名——
 # 词表是封闭的，写错就报错并提示正典名，不猜「最接近的那一个」。

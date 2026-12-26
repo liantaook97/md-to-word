@@ -75,6 +75,9 @@ Ways to obtain a format file:
 3. Reverse-engineer a target `.docx` with `md-to-word-template target.docx -o format.txt`, then
    compare the draft with the original. The draft is a starting point, not an automatic match.
 
+For revision markup, set `Strikethrough: color#FF0000 highlight yellow` in the format file and mark revisions with
+`~~revised text~~`. The map replaces the default strike. Bold, Italic and Underline can also be mapped; see the manual.
+
 Without `-f`, the only file picked up is one named exactly `format.txt` beside the manuscript.
 `--lang` changes the message language only. It never changes the document language, default preset
 or default CSL. The manual covers preset names, reverse-engineering limits and language defaults.
@@ -121,7 +124,7 @@ skipped. Messages follow the manuscript's language.
   existing `.docx` base or finish the cover in Word.
 - Merged cells, diagonal headers, cell shading, multi-column layouts and floating figures are not
   supported in Markdown. Complete them in Word after export.
-- Inline per-word colour is not supported. Style-level colour is supported in `format.txt`.
+- Arbitrary per-word colour syntax is not supported; configure shared Markdown inline style mappings or paragraph styles in `format.txt`.
 - Only equation cross-references are automatic. Figure and table numbers are typed into captions.
 - A `.docx` records font names, not font files. Microsoft Word is the acceptance target. Check the
   delivered file in the software the recipient will use.

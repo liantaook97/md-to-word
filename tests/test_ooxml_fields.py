@@ -314,7 +314,10 @@ def test_writer_split_preserves_constructor_and_exposes_cohesive_mixins() -> Non
         "lang",
         "doc_lang",
         "section_roles",
+        "inline_styles",
     ]
+    assert inspect.signature(_Writer).parameters["inline_styles"].default is None
+    assert inspect.signature(write_docx).parameters["inline_styles"].default is None
     assert list(inspect.signature(write_docx).parameters)[:5] == [
         "model",
         "template",

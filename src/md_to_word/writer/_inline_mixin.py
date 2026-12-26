@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable
+from typing import Iterable, Optional
 
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import parse_xml
@@ -14,22 +14,18 @@ from md_to_word.model.document import (
     Citation,
     Code,
     CrossRef,
-    Emphasis,
     FootnoteRef,
     Inline,
     LineBreak,
     Link,
     Math,
-    Strikethrough,
-    Strong,
-    Subscript,
-    Superscript,
-    Underline,
 )
+from md_to_word.template.core import _RPR_ORDER, ensure_ordered_child
 from md_to_word.transform.mathml2omml import UnsupportedMath, latex_to_omml
 from md_to_word.writer._common import (
     UnsupportedFeature,
-    _W_FMT,
+    _FORMAT_ATTR,
+    _inline_properties,
     _bookmark_name,
     _snippet,
 )
@@ -84,23 +80,21 @@ class InlineMixin:
             paragraph.style = obj
         return paragraph
 
-    def inline(self, paragraph, node: Inline) -> None:
+    def _inline_format(self, node: Inline, inherited: dict) -> dict:
+        kind = _FORMAT_ATTR[type(node)]
+        return {**inherited, **self.inline_styles.get(kind, {kind: True})}
+
+    def inline(self, paragraph, node: Inline, inherited: Optional[dict] = None) -> None:
+        fmt = inherited or {}
         if isinstance(node, Code):
             run = paragraph.add_run(node.value)
             if self._verbatim_style:
                 run.style = self._verbatim_style
-        elif isinstance(node, Strong):
-            self._styled(paragraph, node.children, bold=True)
-        elif isinstance(node, Emphasis):
-            self._styled(paragraph, node.children, italic=True)
-        elif isinstance(node, Strikethrough):
-            self._styled(paragraph, node.children, strike=True)
-        elif isinstance(node, Underline):
-            self._styled(paragraph, node.children, underline=True)
-        elif isinstance(node, Superscript):
-            self._styled(paragraph, node.children, superscript=True)
-        elif isinstance(node, Subscript):
-            self._styled(paragraph, node.children, subscript=True)
+            self._apply_inline_props(run._r, fmt)
+        elif type(node) in _FORMAT_ATTR:
+            child_fmt = self._inline_format(node, fmt)
+            for child in node.children:
+                self.inline(paragraph, child, child_fmt)
         elif isinstance(node, LineBreak):
             paragraph.add_run().add_break()
         elif isinstance(node, Math):
@@ -112,23 +106,29 @@ class InlineMixin:
                                            snippet=snippet, err=exc)) from exc
             paragraph._p.append(self._omath(nodes))
         elif isinstance(node, Link):
-            self._hyperlink(paragraph, node)
+            self._hyperlink(paragraph, node, fmt)
         elif isinstance(node, CrossRef):
-            paragraph.add_run(self._resolve_crossref(node.target))
+            run = paragraph.add_run(self._resolve_crossref(node.target))
+            self._apply_inline_props(run._r, fmt)
         elif isinstance(node, Citation):
-            if self.citations is None:
-                raise UnsupportedFeature(t("writer.citation_without_bibliography", self.lang))
-            keys = [(item.key, item.locator, item.prefix, item.label, item.suppress_author) for item in node.items]
-            segments = self.citations.cite(keys, narrative=node.narrative)
+            first_key, segments = self._citation_segments(node, fmt)
             if self.model.meta.link_citations:
-                self._linked_run(paragraph, segments, _bookmark_name(keys[0][0]))
+                self._linked_run(paragraph, segments, _bookmark_name(first_key))
             else:
-                for text, fmt in segments:
-                    self._run_element(paragraph._p, text, fmt)
+                for text, props in segments:
+                    paragraph._p.append(self._run_element(paragraph._p, text, props))
         elif isinstance(node, FootnoteRef):
-            self._footnote_reference(paragraph, node.label)
+            self._footnote_reference(paragraph, node.label, fmt)
         else:
-            paragraph.add_run(getattr(node, "value", str(node)))
+            run = paragraph.add_run(getattr(node, "value", str(node)))
+            self._apply_inline_props(run._r, fmt)
+
+    def _citation_segments(self, node: Citation, inherited: dict):
+        if self.citations is None:
+            raise UnsupportedFeature(t("writer.citation_without_bibliography", self.lang))
+        keys = [(item.key, item.locator, item.prefix, item.label, item.suppress_author) for item in node.items]
+        segments = self.citations.cite(keys, narrative=node.narrative)
+        return keys[0][0], [(text, {**props, **inherited}) for text, props in segments]
 
     def _linked_run(self, paragraph, segments, anchor: str) -> None:
         """引文跳到文末对应条目（Word 内链）。片段里的格式（Nature 的上标编号）要保留。"""
@@ -137,24 +137,11 @@ class InlineMixin:
             element.append(self._run_element(element, text, fmt))
         paragraph._p.append(element)
 
-    @staticmethod
-    def _run_element(parent, text: str, fmt: dict):
+    @classmethod
+    def _run_element(cls, parent, text: str, fmt: dict):
         """在给定父元素下造一个带格式的 run；hyperlink / 普通段落共用。"""
         run = parent.makeelement(qn("w:r"), {})
-        if fmt:
-            rpr = run.makeelement(qn("w:rPr"), {})
-            for name, tag in (("bold", "b"), ("italic", "i"), ("strike", "strike")):
-                if fmt.get(name):
-                    rpr.append(run.makeelement(qn(f"w:{tag}"), {}))
-            if fmt.get("superscript"):
-                el = run.makeelement(qn("w:vertAlign"), {})
-                el.set(qn("w:val"), "superscript")
-                rpr.append(el)
-            if fmt.get("subscript"):
-                el = run.makeelement(qn("w:vertAlign"), {})
-                el.set(qn("w:val"), "subscript")
-                rpr.append(el)
-            run.append(rpr)
+        cls._apply_inline_props(run, fmt)
         # 制表符在 OOXML 里是 `<w:tab/>`，写进 `<w:t>` 会被 Word 当普通空白；
         # `display="block"` 的换行同理，落成 `<w:br/>`。
         for line_index, line in enumerate(text.split(LINE_BREAK)):
@@ -170,7 +157,7 @@ class InlineMixin:
                     run.append(t)
         return run
 
-    def _hyperlink(self, paragraph, node: Link) -> None:
+    def _hyperlink(self, paragraph, node: Link, inherited: dict) -> None:
         """超链接是关系（r:id）+ `w:hyperlink`，不是普通 run。"""
         from docx.oxml.ns import nsdecls as _nsdecls
 
@@ -179,37 +166,23 @@ class InlineMixin:
             f'<w:hyperlink {_nsdecls("w", "r")} r:id="{r_id}"/>'
         )
         style = self._style_name("Hyperlink")
-        for text, fmt in self._flatten_text(node.children):
-            run = element.makeelement(qn("w:r"), {})
-            rpr = run.makeelement(qn("w:rPr"), {})
+        for text, fmt in self._flatten_text(node.children, inherited):
+            run = self._run_element(element, text, fmt)
             if style:
-                rpr.append(run.makeelement(qn("w:rStyle"), {qn("w:val"): style.replace(" ", "")}))
-            for name in ("bold", "italic", "strike", "underline"):
-                if fmt.get(name):
-                    rpr.append(run.makeelement(qn(f"w:{_W_FMT[name]}"), {}))
-            for name in ("superscript", "subscript"):
-                if fmt.get(name):
-                    el = run.makeelement(qn("w:vertAlign"), {qn("w:val"): name})
-                    rpr.append(el)
-            if len(rpr):
-                run.append(rpr)
-            t = run.makeelement(qn("w:t"), {})
-            t.text = text
-            t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-            run.append(t)
+                rpr = run.get_or_add_rPr()
+                ensure_ordered_child(rpr, "rStyle", _RPR_ORDER).set(qn("w:val"), style.replace(" ", ""))
             element.append(run)
         paragraph._p.append(element)
 
-    def _flatten_text(self, nodes, fmt=None):
+    def _flatten_text(self, nodes, fmt):
         """把带格式的行内树摊平成 (文本, 格式) 序列，供超链接这类要自己造 run 的地方用。"""
-        fmt = dict(fmt or {})
         for node in nodes:
             if isinstance(node, Code):
                 yield node.value, fmt
             elif isinstance(node, LineBreak):
                 continue  # 链接文字里的换行没有落点，跳过
-            elif type(node) in self._FORMAT_ATTR:
-                yield from self._flatten_text(node.children, {**fmt, self._FORMAT_ATTR[type(node)]: True})
+            elif type(node) in _FORMAT_ATTR:
+                yield from self._flatten_text(node.children, self._inline_format(node, fmt))
             else:
                 text = getattr(node, "value", None)
                 if text is None:
@@ -217,40 +190,13 @@ class InlineMixin:
                                                type=type(node).__name__))
                 yield text, fmt
 
-    _FORMAT_ATTR = {
-        Strong: "bold",
-        Emphasis: "italic",
-        Strikethrough: "strike",
-        Underline: "underline",
-        Superscript: "superscript",
-        Subscript: "subscript",
-    }
-
-    def _styled(self, paragraph, children, **fmt) -> None:
-        """把一层格式作用到子节点上；子节点还是容器就递归合并——`***粗斜体***` 要能落成
-        一个既粗又斜的 run，而不是报错。"""
-        for child in children:
-            if isinstance(child, Code):
-                run = paragraph.add_run(child.value)
-                if self._verbatim_style:
-                    run.style = self._verbatim_style
-                self._apply_font(run, fmt)
-            elif type(child) in self._FORMAT_ATTR:
-                self._styled(paragraph, child.children, **{**fmt, self._FORMAT_ATTR[type(child)]: True})
-            elif isinstance(child, Math):
-                paragraph._p.append(self._omath(latex_to_omml(child.latex, self.lang)))
-            elif hasattr(child, "children"):
-                raise UnsupportedFeature(t("writer.inline_format_child", self.lang,
-                                           type=type(child).__name__))
-            else:
-                text = getattr(child, "value", None)
-                if text is None:
-                    raise UnsupportedFeature(t("writer.inline_node", self.lang,
-                                               type=type(child).__name__))
-                run = paragraph.add_run(text)
-                self._apply_font(run, fmt)
-
     @staticmethod
-    def _apply_font(run, fmt: dict) -> None:
-        for key, value in fmt.items():
-            setattr(run.font, key, value)
+    def _apply_inline_props(run, fmt: dict) -> None:
+        props = list(_inline_properties(fmt))
+        if not props:
+            return
+        rpr = run.get_or_add_rPr()
+        for tag, value in props:
+            prop = ensure_ordered_child(rpr, tag, _RPR_ORDER)
+            if value is not None:
+                prop.set(qn("w:val"), value)
