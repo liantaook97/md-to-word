@@ -36,7 +36,9 @@ from md_to_word.spec.constants import (
     ROW_NAME_EN, STYLE_EN, YAML_KEYS, page_size_cm,
 )
 from md_to_word.utils.section_syntax import SectionSyntaxError, parse_section_arg
-from md_to_word.utils.text_syntax import UNLISTED_ATTR_RE, strip_heading_closing_hashes
+from md_to_word.utils.text_syntax import (
+    INLINE_SPAN_RE, INLINE_STYLE_RESERVED, UNLISTED_ATTR_RE, strip_heading_closing_hashes,
+)
 from md_to_word.spec.models import TemplateSpec
 from md_to_word.spec.parser import parse_format
 from md_to_word.preprocessor.blocks import split_style_line, style_line_issues, style_line_names
@@ -1128,7 +1130,19 @@ def validate_manuscript(
     # 3. Obsidian WikiLinks 与 4. LaTeX 分页符：代码里是数据，不是写法。
     # 行内代码同样要掩：讲 Markdown 的稿子会用反引号演示 `[[x]]` / `\newpage`。
     for i, line in enumerate(visible.split("\n"), 1):
-        if re.search(r"!\[\[.*?\]\]|\[\[.*?\]\]", line):
+        # 合法 span 的外层括号不是 WikiLink（例如 [[@key]]{.revision}）。
+        def _span_content(match):
+            content = match.group(0)[1:].rsplit("]{.", 1)[0]
+            # 保留真正的 wiki 链接/嵌入检查，只解除外层 span 对内部引文/脚注等的歧义。
+            if (match.start() and line[match.start() - 1] == "!") or (
+                content.startswith("[") and content.endswith("]")
+                and not re.search(r"^\[(?:[^\]]*@|\^)", content)
+            ):
+                return match.group(0)
+            return content
+
+        wiki_line = INLINE_SPAN_RE.sub(_span_content, line)
+        if re.search(r"!\[\[.*?\]\]|\[\[.*?\]\]", wiki_line):
             report.valid = False
             report.error("gate.wikilink", t("gate.wikilink", lang, line=i), line=i)
         elif re.search(r"\\(?:newpage|pagebreak|clearpage)", line):
@@ -1136,7 +1150,8 @@ def validate_manuscript(
             report.error("gate.latex.pagebreak", t("gate.latex.pagebreak", lang, line=i), line=i)
 
     # 4b. 本引擎没实现的 Markdown 方言：写了不会报错，只会把原始语法印进成品
-    for line_no, why in dialect_issues(md_text, lang):
+    named_styles = set(spec.inline_styles) - INLINE_STYLE_RESERVED if spec else set()
+    for line_no, why in dialect_issues(md_text, lang, inline_styles=named_styles):
         report.valid = False
         report.error(
             "gate.tag.unsupported_syntax",

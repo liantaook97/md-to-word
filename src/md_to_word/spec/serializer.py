@@ -224,7 +224,8 @@ def serialize_format(spec: TemplateSpec) -> str:
         for prop, name in (("bold", "加粗"), ("italic", "倾斜"), ("underline", "下划线")):
             if props.get(prop):
                 parts.append(name)
-        lines.append(f"{INLINE_STYLE_NAMES[kind][0]}：{' '.join(parts)}")
+        key = INLINE_STYLE_NAMES[kind][0] if kind in INLINE_STYLE_NAMES else f"行内样式 {kind}"
+        lines.append(f"{key}：{' '.join(parts) or '无格式'}")
 
     for style in spec.styles:
         lines.append(_style_line(style))

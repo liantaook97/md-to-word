@@ -34,7 +34,7 @@ from md_to_word.preprocessor.blocks import hard_break
 from md_to_word.utils.citation_syntax import CITE_KEY_RE as _CITE_KEY_RE
 from md_to_word.utils.image_syntax import IMAGE_LINE_RE, IMAGE_WIDTH_HINT_RE, IMAGE_WIDTH_RE
 from md_to_word.utils.text_syntax import (
-    CJK_RE, INLINE_CODE_RE, LABEL_CHARS, UNLISTED_ATTR_RE,
+    CJK_RE, INLINE_CODE_RE, INLINE_SPAN_PATTERN, INLINE_STYLE_RESERVED, LABEL_CHARS, UNLISTED_ATTR_RE,
     strip_heading_closing_hashes,
 )
 
@@ -797,7 +797,8 @@ _LATEX_TEXT_RE = re.compile(r"\\text(?:asciitilde|less|greater|backslash)\b")
 # 链接 title：`[文字](url "标题")`。Word 里没有落点，读入后只能丢掉，属于静默损失。
 _LINK_TITLE_RE = re.compile(r"\]\([^()\n]*\s+\"[^\"]*\"\s*\)")
 _HIGHLIGHT_RE = re.compile(r"==[^=\s][^=]*?==")
-_SPAN_ATTR_RE = re.compile(r"\[[^\]]*\]\{\s*(?P<attr>[.#][^}]*)\}")
+_SPAN_ATTR_RE = re.compile(r"\]\{\s*(?P<attr>[.#][^}\n]*)\}")
+_SPAN_START_RE = re.compile(r"(?=(" + INLINE_SPAN_PATTERN + r"))")
 _PAREN_MATH_RE = re.compile(r"\\\(.+?\\\)")
 # `\[…\]` 与 `\(…\)` 是同一种失败：原样印进 Word。前面紧挨反斜杠的是转义写法的
 # 一部分（LaTeX 换行 `\\[2pt]`），不是这里要拦的括号。
@@ -817,7 +818,8 @@ def _looks_like_block_start(line: str) -> bool:
     )
 
 
-def dialect_issues(text: str, lang: str = "zh") -> list[tuple[int, str]]:
+def dialect_issues(text: str, lang: str = "zh", *,
+                   inline_styles: set[str] | None = None) -> list[tuple[int, str]]:
     """稿件里用了本引擎没实现的 Markdown 写法 → [(行号, 说明)]；空列表 = 全部规范。
 
     这些写法不会报错，只会把原始语法原样印进 Word：`---` 印成三条短横、`<br>` 印成
@@ -896,11 +898,22 @@ def dialect_issues(text: str, lang: str = "zh") -> list[tuple[int, str]]:
         if _HIGHLIGHT_RE.search(code_free):
             issues.append((line_no, t("gate.dialect.highlight", lang)))
             continue
-        span = _SPAN_ATTR_RE.search(code_free)
-        if span and span.group("attr").strip() != ".underline":
-            # `{.underline}` 是引擎支持的写法，其余属性落到字面量，拦下来
-            issues.append((line_no, t("gate.dialect.span_attr", lang)))
-            continue
+        # 检查所有属性（包括内层），不能因本行第一个是 underline 就漏掉后续错误。
+        # 合法的结束位置必须对应 reader 认可的完整 span，而非仅仅有一个合法类名。
+        attrs = list(_SPAN_ATTR_RE.finditer(code_free))
+        if attrs:
+            valid_ends = {m.end(1) for m in _SPAN_START_RE.finditer(code_free)}
+            allowed = {"underline"} | (set(inline_styles or ()) - INLINE_STYLE_RESERVED)
+            for span in attrs:
+                attr = span.group("attr")
+                if span.end() not in valid_ends:
+                    issues.append((line_no, t("gate.dialect.span_attr", lang)))
+                    break
+                if attr[1:] not in allowed:
+                    issues.append((line_no, t("gate.dialect.inline_style_unknown", lang, name=attr[1:])))
+                    break
+            if issues and issues[-1][0] == line_no:
+                continue
         if _PAREN_MATH_RE.search(code_free):
             issues.append((line_no, t("gate.dialect.inline_math_paren", lang)))
             continue

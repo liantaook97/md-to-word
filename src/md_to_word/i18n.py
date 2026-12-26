@@ -440,6 +440,10 @@ _MESSAGES: dict[str, tuple[str, str]] = {
         "the manuscript cites sources but no bibliography or CSL style was provided; "
         "check bibliography/csl in the YAML",
     ),
+    "writer.inline_style_unknown": (
+        "未声明行内样式 {name}；请在格式文件中定义它",
+        "Undeclared inline style {name}; define it in the format file",
+    ),
     "writer.link_child": ("超链接里放不下 {type}", "{type} cannot be placed inside a hyperlink"),
     "writer.inline_format_child": (
         "「{type}」还不能写在行内格式里",
@@ -2292,10 +2296,14 @@ _MESSAGES: dict[str, tuple[str, str]] = {
         "`==highlight==` is not supported; drop the equals signs and let the body style carry emphasis",
     ),
     "gate.dialect.span_attr": (
-        "行内属性只支持 `[文字]{.underline}`；`{.{类名}}`、`{#标识}` 其余写法会连同花括号印出来，"
-        "要改样式请整段写成 `%% 样式名 内容`",
-        "the only inline attribute is `[text]{.underline}`; other `{.{class}}` or `{#id}` forms are "
-        "printed with their braces — for a different style write the paragraph as `%% Style content`",
+        "行内属性仅支持 `[文字]{.underline}` 或单个已声明的类名；不支持 `{#标识}`、"
+        "多类名或超过一层的内部方括号，其他写法会连同花括号印出来",
+        "inline attributes accept `[text]{.underline}` or a single declared class; "
+        "`{#id}`, multiple classes and more than one level of inner brackets are unsupported",
+    ),
+    "gate.dialect.inline_style_unknown": (
+        "行内属性引用了未声明的样式 {name}；请在格式文件中添加「行内样式 {name}：属性」",
+        "Undeclared inline style {name}; add 'Inline Style {name}: properties' to the format file",
     ),
     "gate.dialect.inline_math_paren": (
         "行内公式用 `$…$`，不支持 `\\(…\\)`（会连同括号当成正文印出来）",

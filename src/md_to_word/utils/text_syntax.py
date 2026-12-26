@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from md_to_word.utils.masking import INLINE_MATH_PATTERN
+
 # 汉字范围：扩展 A、基本区、兼容区及扩展 B 以后。缺字校验只比汉字，不比字母数字。
 CJK_RE = re.compile(
     r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]"
@@ -45,6 +47,18 @@ def detect_script_language(text: str) -> str | None:
 
 # 标签字符集：`{#eq-dynamics}`、`{#fig:flow}`。
 LABEL_CHARS = r"[\w:.\-]+"
+
+# 命名行内样式：单个 ASCII 小写类名，允许一层内部方括号（引文、链接、脚注等）。
+INLINE_STYLE_NAME = r"[a-z][a-z0-9_-]*"
+INLINE_STYLE_RESERVED = frozenset({
+    "bold", "italic", "strike", "underline", "superscript", "subscript", "unlisted",
+})
+# 代码/公式内的括号是数据，不计入嵌套深度。原子组避免回溯把代码拆成普通字符。
+INLINE_CODE_PATTERN = r"``[^`]*(?:`[^`]*)*``|`[^`]+`"
+_BRACKET_ATOM = rf"(?>{INLINE_CODE_PATTERN}|{INLINE_MATH_PATTERN}|[^\[\]\n])"
+INLINE_SPAN_BODY = rf"(?:{_BRACKET_ATOM}|\[{_BRACKET_ATOM}*\])"
+INLINE_SPAN_PATTERN = rf"\[{INLINE_SPAN_BODY}+\]\{{\.{INLINE_STYLE_NAME}\}}"
+INLINE_SPAN_RE = re.compile(INLINE_SPAN_PATTERN)
 
 # 标题行尾的「不入目录」标记。
 UNLISTED_ATTR_RE = re.compile(r"\s*\{(?:\.unlisted|不入目录)\}\s*$")

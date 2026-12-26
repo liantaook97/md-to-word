@@ -171,7 +171,8 @@ link-citations: {str(linked_citations).lower()}
     assert root.xpath("//w:p[w:pPr/w:pStyle[@w:val='Bibliography']]//w:t[contains(., 'An article')]", namespaces=NS)
 
 
-def test_inline_mapping_with_shxyj_pinyin_bibliography(tmp_path: Path) -> None:
+@pytest.mark.parametrize("named", [False, True])
+def test_inline_mapping_with_shxyj_pinyin_bibliography(tmp_path: Path, named: bool) -> None:
     """Modified citations and pinyin-sorted bibliography coexist in one Word export."""
     (tmp_path / "refs.bib").write_text(
         """
@@ -184,13 +185,16 @@ def test_inline_mapping_with_shxyj_pinyin_bibliography(tmp_path: Path) -> None:
     md = tmp_path / "paper.md"
     md.write_text(
         "---\nbibliography: refs.bib\ncsl: shxyj.csl\n---\n\n"
-        "正文~~[@wang; @chen; @shan]~~。\n\n%% 参考文献标题 参考文献\n",
+        + ("正文[[@wang; @chen; @shan]]{.revision}。" if named else "正文~~[@wang; @chen; @shan]~~。")
+        + "\n\n%% 参考文献标题 参考文献\n",
         encoding="utf-8",
     )
     preset = resolve_preset_path("zh-academic")
     assert preset is not None
     (tmp_path / "format.txt").write_text(
-        preset.read_text(encoding="utf-8") + "\n删除线：颜色#FF0000 高亮黄色\n",
+        preset.read_text(encoding="utf-8")
+        + ("\n行内样式 revision：颜色#FF0000 高亮黄色\n" if named
+           else "\n删除线：颜色#FF0000 高亮黄色\n"),
         encoding="utf-8",
     )
     out = tmp_path / "paper.docx"
@@ -209,3 +213,179 @@ def test_inline_mapping_with_shxyj_pinyin_bibliography(tmp_path: Path) -> None:
         assert props.get("color") == "FF0000"
         assert props.get("highlight") == "yellow"
         assert "strike" not in props
+
+
+def test_named_span_config_round_trip():
+    spec = parse_format(
+        "行内样式 revision：颜色#ff0000\n"
+        "Inline Style reviewer-2: highlight yellow bold\n"
+        "行内样式 clean：无格式\n"
+        "Inline Style final: none\n"
+        "删除线：颜色#0000FF"
+    )
+    assert spec.inline_styles == {
+        "revision": {"color": "FF0000"},
+        "reviewer-2": {"highlight": "yellow", "bold": True},
+        "clean": {},
+        "final": {},
+        "strike": {"color": "0000FF"},
+    }
+    assert parse_format(serialize_format(spec)) == spec
+
+
+@pytest.mark.parametrize("line", [
+    "行内样式 revision：无格式 加粗",
+    "Inline Style revision: none color#FF0000",
+    "行内样式 revision：颜色#FF00",
+    "行内样式 Revision：颜色#FF0000",
+    "行内样式 2rev：加粗",
+    "行内样式 bold：加粗",
+    "行内样式 underline：无格式",
+    "行内样式 unlisted：无格式",
+    "行内样式 revision：无格式\nInline Style revision: bold",
+])
+def test_invalid_named_style_format(line):
+    with pytest.raises(ValueError, match=f"第 {len(line.splitlines())} 行"):
+        parse_format(line, lang="zh")
+
+
+@pytest.mark.parametrize("text", [
+    "[文字]{.revision}",
+    "[含有 **粗体** 和 *斜体*]{.revision}",
+    "[结论 [@a]]{.revision}",
+    "[[@a]]{.revision}",
+    "[[链接](https://example.test)]{.revision}",
+    "[[链接]{.revision}](https://example.test)",
+    "[内层 [字]{.reviewer}]{.revision}",
+    "[`a[`]{.revision}",
+    "[公式 $A[i]$]{.revision}",
+    "`[示例]{.unknown}`",
+    "[下划线]{.underline}",
+])
+def test_named_span_dialect_allowed(text):
+    from md_to_word.utils.skill_utils import dialect_issues
+
+    assert dialect_issues(text, inline_styles={"revision", "reviewer"}) == []
+
+
+@pytest.mark.parametrize("text", [
+    "[字]{.unknown}",
+    "[旧]{.underline} [字]{.unknown}",
+    "[内层 [字]{.unknown}]{.revision}",
+    "[字]{.bold}",
+    "[字]{.revision .reviewer}",
+    "[字]{#id}",
+    "[[[字]]]{.revision}",
+    "[]{.revision}",
+])
+def test_named_span_dialect_rejected(text):
+    from md_to_word.utils.skill_utils import dialect_issues
+
+    issues = dialect_issues("\n" + text, inline_styles={"revision", "reviewer", "bold"})
+    assert issues and issues[0][0] == 2
+
+
+def test_named_span_reader_keeps_citation_and_plain_text():
+    from md_to_word.model.document import Citation, NamedSpan, Strong, inline_plain_text
+    from md_to_word.model.reader import parse_inlines
+
+    span, = parse_inlines("[新增 **结论** [@a]]{.revision}", {"a"})
+    assert isinstance(span, NamedSpan)
+    assert span.name == "revision"
+    assert isinstance(span.children[1], Strong)
+    assert isinstance(span.children[-1], Citation)
+    assert span.children[-1].items[0].key == "a"
+    assert span.children[-1].items[0].prefix == ""
+    assert inline_plain_text([span]) == "新增 结论"
+
+
+@pytest.mark.parametrize("clean", [False, True])
+def test_named_span_export(tmp_path: Path, clean: bool):
+    (tmp_path / "refs.bib").write_text(
+        "@article{a, author={Adams, Bo}, title={An article}, journal={Journal}, year={2019}}\n",
+        encoding="utf-8",
+    )
+    md = tmp_path / "paper.md"
+    md.write_text("""---
+bibliography: refs.bib
+csl: nature.csl
+---
+
+%% 文档标题 [题目标记]{.revision}
+
+# [章节标记]{.revision}
+
+正文。[正文标记 **内层粗体** *内层斜体*]{.revision}。[下划线标记]{.underline}。~~旧删除线~~。
+
+[外层 [内层标记]{.reviewer}]{.revision}。
+
+[[外带链接](https://example.test/outer)]{.revision}。[[内带链接]{.revision}](https://example.test/inner)。
+
+[新增结论[@a]]{.revision}。单独标注引文[[@a]]{.revision}。脚注见此[^note]。
+
+| 字段 | 说明 |
+| --- | --- |
+| [表格标记]{.revision} | 内容 |
+
+[^note]: [脚注标记 **脚注粗体** `脚注代码` [脚注链接](https://example.test/note) [@a]]{.revision}。
+
+%% 参考文献标题 参考文献
+""", encoding="utf-8")
+    preset = resolve_preset_path("zh-academic")
+    assert preset is not None
+    desc = "无格式" if clean else "颜色#FF0000 高亮黄色"
+    (tmp_path / "format.txt").write_text(
+        preset.read_text(encoding="utf-8")
+        + f"\n行内样式 revision：{desc}\n行内样式 reviewer：颜色#0000FF\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "paper.docx"
+    result = run_export_pipeline(ExportOptions(input_path=md, output_path=out))
+    assert result.returncode == 0, result.errors
+    with zipfile.ZipFile(out) as package:
+        root = etree.fromstring(package.read("word/document.xml"))
+        notes = etree.fromstring(package.read("word/footnotes.xml"))
+    mark = {} if clean else {"color": "FF0000", "highlight": "yellow"}
+    for name in ("题目标记", "章节标记", "正文标记 ", "表格标记", "新增结论"):
+        assert _rpr(_run_with_text(root, name)) == mark
+    assert _rpr(_run_with_text(root, "内层粗体")) == {**mark, "b": None}
+    assert _rpr(_run_with_text(root, "内层斜体")) == {**mark, "i": None}
+    assert _rpr(_run_with_text(root, "下划线标记")) == {"u": "single"}
+    assert _rpr(_run_with_text(root, "旧删除线")) == {"strike": None}
+    assert _rpr(_run_with_text(root, "内层标记")) == {**mark, "color": "0000FF"}
+    assert _rpr(_run_with_text(notes, "脚注标记 ")) == mark
+    assert _rpr(_run_with_text(notes, "脚注粗体")) == {**mark, "b": None}
+    assert _rpr(_run_with_text(notes, "脚注代码")) == {**mark, "rStyle": "VerbatimChar"}
+    for tree, label in ((root, "外带链接"), (root, "内带链接"), (notes, "脚注链接")):
+        run = _run_with_text(tree, label)
+        props = _rpr(run)
+        if tree is root:
+            assert props.pop("rStyle") == "Hyperlink"
+        assert props == mark
+        assert run.xpath("parent::w:hyperlink", namespaces=NS)
+    for tree, count in ((root, 2), (notes, 1)):
+        citations = tree.xpath("//w:r[w:rPr/w:vertAlign[@w:val='superscript'] and w:t='1']", namespaces=NS)
+        assert len(citations) == count
+        assert all(_rpr(run) == {**mark, "vertAlign": "superscript"} for run in citations)
+        assert ".revision" not in "".join(tree.xpath("//w:t/text()", namespaces=NS))
+
+
+def test_unknown_named_style_preflight(tmp_path: Path):
+    from md_to_word.validator.check import validate_manuscript
+
+    md = tmp_path / "paper.md"
+    md.write_text("[下划线]{.underline} [漏写声明]{.revision}\n", encoding="utf-8")
+    report = validate_manuscript(md, spec=parse_format("纸张：A4"))
+    assert not report.valid
+    assert any("revision" in str(issue) for issue in report.errors)
+
+
+def test_unknown_named_style_fails_even_without_preflight(tmp_path: Path):
+    md = tmp_path / "paper.md"
+    md.write_text("[未声明]{.revision}\n", encoding="utf-8")
+    result = run_export_pipeline(ExportOptions(
+        input_path=md, output_path=tmp_path / "paper.docx",
+        preset="zh-academic", check_md=False,
+    ))
+    assert not result.ok
+    assert any("revision" in error for error in result.errors)

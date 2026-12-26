@@ -21,7 +21,7 @@ from md_to_word.utils.skill_utils import split_frontmatter
 from md_to_word.model.document import (
     Block, Citation, CitationItem, Code, CodeBlock, CrossRef, Document, Emphasis, Equation,
     Figure, Footnote, FootnoteRef, Heading, LineBreak, Link, ListBlock, ListItem, Math, Metadata,
-    MAX_LIST_LEVEL, PageBreak, Paragraph, Quote, SectionBreak, Strikethrough, Strong, Subscript,
+    MAX_LIST_LEVEL, NamedSpan, PageBreak, Paragraph, Quote, SectionBreak, Strikethrough, Strong, Subscript,
     Superscript, Table, Text, Toc, Underline, inline_plain_text, trim_citation_gap,
 )
 from md_to_word.i18n import resolve_lang
@@ -30,7 +30,8 @@ from md_to_word.preprocessor.blocks import hard_break, resolve_style_name, split
 from md_to_word.utils.citation_syntax import CITE_KEY_PATTERN
 from md_to_word.utils.section_syntax import SectionSyntaxError, parse_section_arg
 from md_to_word.utils.text_syntax import (
-    LABEL_CHARS, UNLISTED_ATTR_RE, strip_heading_closing_hashes,
+    INLINE_CODE_PATTERN, INLINE_SPAN_BODY, INLINE_SPAN_PATTERN, LABEL_CHARS,
+    UNLISTED_ATTR_RE, strip_heading_closing_hashes,
 )
 from md_to_word.utils.typography import QuoteState, smart_quotes
 
@@ -100,16 +101,19 @@ def _emphasis(name: str, delim: str, body: str, single: bool = False) -> str:
 # `20~30 ℃，时间 1~2 h`、ASCII 幂 `O(n^2) 与 O(n^3)` 会被跨句配对吞掉。
 _SUB_SUP_EXCLUDED = r"\s\u3000-\u303f\uff00-\uffef\u3400-\u9fff"
 
+_LINK_LABEL_PATTERN = r"\[" + INLINE_SPAN_BODY + r"*\]\("
+_LINK_LABEL_RE = re.compile(_LINK_LABEL_PATTERN)
+
 _INLINE_RE = re.compile(
-    r"(?P<code>``[^`]*(?:`[^`]*)*``|`[^`]+`)"
+    r"(?P<code>" + INLINE_CODE_PATTERN + r")"
     # 收尾的 `$` 不能是被转义的：`$a\$b$` 里的 `\$` 是字面美元号。
     r"|(?P<math>" + INLINE_MATH_PATTERN + r")"
     + _emphasis("strongem", r"\*\*\*", r".+?")
     + _emphasis("strong", r"\*\*", r".+?")
     + r"|(?P<del>~~(?=[^\s~])(.+?)(?<=[^\s~])~~)"
-    r"|(?P<underline>\[[^\]]+\]\{\.underline\})"
+    r"|(?P<span>" + INLINE_SPAN_PATTERN + r")"
     # 目标后面可以跟一个 `"标题"`（CommonMark 的 title）：不认的话整串会印成字面量
-    r"|(?P<link>\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\)|\s+\"[^\"]*\")*\))"
+    r"|(?P<link>" + _LINK_LABEL_PATTERN + r"(?:[^()\s]|\([^()\s]*\)|\s+\"[^\"]*\")*\))"
     r"|(?P<footnote>\[\^[^\]]+\])"
     r"|(?P<citation>\[[^\]]*@[^\]]*\])"
     # `@` 前是 ASCII 字母数字才算"词内"（`a@b` 是邮箱式写法）；汉字不算——「由@eq-1可知」是自然写法。
@@ -321,10 +325,14 @@ def parse_inlines(
             nodes.append(Emphasis(children=sub(raw[1:-1])))
         elif kind == "del":
             nodes.append(Strikethrough(children=sub(raw[2:-2])))
-        elif kind == "underline":
-            nodes.append(Underline(children=sub(raw[1 : raw.index("]")])))
+        elif kind == "span":
+            content, name = raw[1:-1].rsplit("]{.", 1)
+            children = sub(content)
+            nodes.append(Underline(children=children) if name == "underline"
+                         else NamedSpan(name=name, children=children))
         elif kind == "link":
-            label, url = raw[1:-1].split("](", 1)
+            end = _LINK_LABEL_RE.match(raw).end()
+            label, url = raw[1:end - 2], raw[end:-1]
             nodes.append(Link(children=sub(label), url=_without_title(url)))
         elif kind == "footnote":
             nodes.append(FootnoteRef(label=raw[2:-1]))

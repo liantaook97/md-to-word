@@ -65,6 +65,14 @@ class Underline:
 
 
 @dataclass(frozen=True)
+class NamedSpan:
+    """命名行内样式；只保存类名，外观由格式文件决定。"""
+
+    name: str
+    children: tuple["Inline", ...]
+
+
+@dataclass(frozen=True)
 class Code:
     """行内代码，落 VerbatimChar。"""
 
@@ -128,7 +136,7 @@ class FootnoteRef:
 
 
 Inline = Union[
-    Text, LineBreak, Strong, Emphasis, Strikethrough, Underline, Code,
+    Text, LineBreak, Strong, Emphasis, Strikethrough, Underline, NamedSpan, Code,
     Superscript, Subscript, Math, Link, Citation, CrossRef, FootnoteRef,
 ]
 

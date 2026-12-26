@@ -107,7 +107,7 @@ When you already hold a school or institutional `.docx` template, you can keep i
 | Element | Markdown Syntax | Description |
 |:--|:--|:--|
 | **Paragraph Style** | `%% Abstract This paper presents...` | `%% StyleName` at line start assigns specific Word style |
-| **Revision Markup** | `~~revised text~~` | Add `Strikethrough: color#FF0000 highlight yellow` to `format.txt` for red text with yellow highlighting |
+| **Revision Markup** | `[revised text]{.revision}` | Add `Inline Style revision: color#FF0000` to `format.txt`; change to `none` for a clean copy without editing the source |
 | **Numbered Equation** | `$$E=mc^2$$ {#eq-mass}` | Standalone line; referenced in body text via `@eq-mass` |
 | **Captions** | `%% Table-Caption **Table 1** Performance`<br>`%% Image-Caption Figure 1 Architecture` | The caption stays on the same page as its figure or table |
 | **Citations** | Body `[@smith2024]`, YAML `bibliography: refs.bib` | Formatted according to selected CSL style |

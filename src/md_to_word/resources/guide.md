@@ -119,7 +119,7 @@ skipped. Messages follow the manuscript's language.
   existing `.docx` base or finish the cover in Word.
 - Merged cells, diagonal headers, cell shading, multi-column layouts and floating figures are not
   supported in Markdown. Complete them in Word after export.
-- Arbitrary per-word colour syntax is not supported; configure shared Markdown inline style mappings or paragraph styles in `format.txt`.
+- Named inline styles use `[text]{.revision}` with `Inline Style revision: color#FF0000` in `format.txt`; use `none` for a clean copy. Declare every custom class. Existing Markdown mappings and paragraph styles still work.
 - Only equation cross-references are automatic. Figure and table numbers are typed into captions.
 - A `.docx` records font names, not font files. Microsoft Word is the acceptance target. Check the
   delivered file in the software the recipient will use.

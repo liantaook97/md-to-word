@@ -10,7 +10,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import nsmap
 
 from md_to_word.model.document import (
-    Block, Emphasis, Paragraph, Strikethrough, Strong, Subscript, Superscript, Underline,
+    Block, Emphasis, NamedSpan, Paragraph, Strikethrough, Strong, Subscript, Superscript, Underline,
 )
 
 
@@ -46,6 +46,9 @@ _FORMAT_ATTR = {
     Superscript: "superscript",
     Subscript: "subscript",
 }
+
+
+_FORMAT_CONTAINERS = (*_FORMAT_ATTR, NamedSpan)
 
 
 def _inline_properties(fmt: dict):

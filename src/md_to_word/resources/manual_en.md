@@ -388,7 +388,7 @@ inside a block quote, full-width `％％`, four-space indented code blocks, inli
 indentation), a fenced code block directly after a list item's text (no blank line), a heading with no space after `#`, a heading with only `#` and no text, properties
 other than `width` on an image line (such as `{align=right}`), image formats Word cannot hold
 (`.svg`, `.webp`, `.eps`, `.emf`, `.wmf` — save them as PNG, or reference a PDF), `==highlight==`,
-`[text]{.class}` (other than `.underline`), `\(...\)` inline maths (write `$...$`), `\[...\]` display
+`[text]{.class}` (other than `.underline` or a single declared inline style), `\(...\)` inline maths (write `$...$`), `\[...\]` display
 maths (write `$$...$$`), reference-style links `[text][ref]` with `[ref]: url` (write `[text](url)`).
 
 ---
@@ -509,6 +509,24 @@ Separate properties with spaces. Supported properties are `color#RRGGBB`, `highl
 
 Mappings apply in body text, headings, tables, captions, footnotes, link labels and marked citations.
 Export with `md-to-word manuscript.md -f format.txt -o manuscript.docx`.
+
+#### Named inline styles (revision markup)
+
+Write `[New result [@key]]{.revision}` in the manuscript and set its appearance in `format.txt`:
+
+```text
+Inline Style revision: color#FF0000
+Inline Style reviewer2: color#0000FF highlight yellow
+```
+
+For a clean copy, change the declaration to `Inline Style revision: none` without removing the
+Markdown markers. Original bold, italic and citation formatting are preserved. The Chinese
+equivalent is `行内样式 revision：无格式`. Names start with a lowercase ASCII letter and may contain
+lowercase letters, digits, underscores and hyphens. The names `bold`, `italic`, `strike`,
+`underline`, `superscript`, `subscript` and `unlisted` are reserved.
+Undeclared names are errors. Multiple classes, multiline spans and arbitrary bracket nesting are
+unsupported; one inner bracket level (citations, links or footnotes) is supported. Inline equations
+retain the existing math rendering rather than inheriting revision colours.
 
 ### 3.2 A few hard rules that are easy to trip over
 

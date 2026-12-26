@@ -23,7 +23,7 @@ from md_to_word.model.document import (
 )
 from md_to_word.writer._common import (
     UnsupportedFeature,
-    _FORMAT_ATTR,
+    _FORMAT_CONTAINERS,
     _inline_props_xml,
     _bookmark_name,
     _escape,
@@ -160,7 +160,7 @@ class FootnoteMixin:
             self._footnote_links.append(node.url)
             inner = "".join(self._run_xml(child, fmt) for child in node.children)
             return f'<w:hyperlink r:id="{{{{L{index}}}}}">{inner}</w:hyperlink>'
-        if type(node) in _FORMAT_ATTR:
+        if type(node) in _FORMAT_CONTAINERS:
             fmt = self._inline_format(node, fmt)
         return "".join(self._run_xml(child, fmt) for child in children)
 

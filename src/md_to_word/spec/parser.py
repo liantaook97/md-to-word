@@ -36,6 +36,7 @@ from md_to_word.spec.constants import (
 )
 from md_to_word.spec.models import MinLineSpacing, SectionRole, TemplateSpec
 from md_to_word.utils.section_syntax import ROLE_NAME_RE
+from md_to_word.utils.text_syntax import INLINE_STYLE_NAME, INLINE_STYLE_RESERVED
 
 _S = "style"
 _T = "table"
@@ -1040,6 +1041,15 @@ def _parse_format(text: str, lang: Optional[str]) -> TemplateSpec:
 
         handler = _LINE_KEYS.get(key)
         inline_style = _INLINE_STYLE_KEYS.get(key)
+        named = re.fullmatch(r"(?:行内样式|Inline Style)\s+(.+)", key)
+        if named:
+            inline_style = named.group(1)
+            if (not re.fullmatch(INLINE_STYLE_NAME, inline_style)
+                    or inline_style in INLINE_STYLE_RESERVED):
+                raise ValueError(
+                    f"Line {lineno}: invalid or reserved inline style name: {inline_style}"
+                    if english else f"第 {lineno} 行：行内样式名称无效或为保留名称：{inline_style}"
+                )
         if handler is not None or inline_style is not None:
             seen = f"inline:{inline_style}" if inline_style else key
             # 「分节：X」可以出现多次（每个角色一行），不算重复键
@@ -1056,7 +1066,8 @@ def _parse_format(text: str, lang: Optional[str]) -> TemplateSpec:
             if inline_style is not None:
                 props: dict[str, str | bool] = {}
                 try:
-                    _consume(props, desc.split(), _I, key, desc, None)
+                    if not (named and desc.lower() in ("无格式", "none")):
+                        _consume(props, desc.split(), _I, key, desc, None)
                 except ValueError as exc:
                     where = f"Line {lineno}: " if english else f"第 {lineno} 行「{key}」："
                     raise ValueError(f"{where}{exc}") from exc

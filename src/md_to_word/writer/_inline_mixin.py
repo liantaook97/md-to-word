@@ -19,12 +19,15 @@ from md_to_word.model.document import (
     LineBreak,
     Link,
     Math,
+    NamedSpan,
 )
 from md_to_word.template.core import _RPR_ORDER, ensure_ordered_child
 from md_to_word.transform.mathml2omml import UnsupportedMath, latex_to_omml
+from md_to_word.utils.text_syntax import INLINE_STYLE_RESERVED
 from md_to_word.writer._common import (
     UnsupportedFeature,
     _FORMAT_ATTR,
+    _FORMAT_CONTAINERS,
     _inline_properties,
     _bookmark_name,
     _snippet,
@@ -81,6 +84,10 @@ class InlineMixin:
         return paragraph
 
     def _inline_format(self, node: Inline, inherited: dict) -> dict:
+        if isinstance(node, NamedSpan):
+            if node.name in INLINE_STYLE_RESERVED or node.name not in self.inline_styles:
+                raise UnsupportedFeature(t("writer.inline_style_unknown", self.lang, name=node.name))
+            return {**inherited, **self.inline_styles[node.name]}
         kind = _FORMAT_ATTR[type(node)]
         return {**inherited, **self.inline_styles.get(kind, {kind: True})}
 
@@ -91,7 +98,7 @@ class InlineMixin:
             if self._verbatim_style:
                 run.style = self._verbatim_style
             self._apply_inline_props(run._r, fmt)
-        elif type(node) in _FORMAT_ATTR:
+        elif type(node) in _FORMAT_CONTAINERS:
             child_fmt = self._inline_format(node, fmt)
             for child in node.children:
                 self.inline(paragraph, child, child_fmt)
@@ -181,7 +188,7 @@ class InlineMixin:
                 yield node.value, fmt
             elif isinstance(node, LineBreak):
                 continue  # 链接文字里的换行没有落点，跳过
-            elif type(node) in _FORMAT_ATTR:
+            elif type(node) in _FORMAT_CONTAINERS:
                 yield from self._flatten_text(node.children, self._inline_format(node, fmt))
             else:
                 text = getattr(node, "value", None)
